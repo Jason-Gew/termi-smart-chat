@@ -1,0 +1,91 @@
+/* 登录与注册界面 */
+
+LoginScreen {
+    align: center middle;
+}
+
+#login-center {
+    width: 100%;
+    height: 100%;
+    align: center middle;
+}
+
+#login-box {
+    width: 56;
+    height: auto;
+    max-height: 100%;
+    padding: 1 3;
+    background: $surface;
+    border: round $border;
+}
+
+/* 注册项比登录多，24 行终端里仍要看到注册按钮。 */
+LoginScreen.-register #login-box {
+    padding: 0 2;
+}
+
+LoginScreen.-register .login-title,
+LoginScreen.-register #login-error,
+LoginScreen.-register #login-hint {
+    margin: 0;
+}
+
+LoginScreen.-register .login-input {
+    height: 1;
+    border: none;
+    padding: 0 1;
+    background: $panel;
+}
+
+LoginScreen.-register #login-submit {
+    height: 1;
+    min-width: 0;
+    border: none;
+    padding: 0 1;
+    margin: 1 0 0 0;
+}
+
+#login-app-title {
+    width: 100%;
+    content-align: center middle;
+    color: $primary;
+    text-style: bold;
+}
+
+.login-title {
+    width: 100%;
+    content-align: center middle;
+    margin: 1 0 0 0;
+    text-style: bold;
+}
+
+#login-user {
+    width: 100%;
+    content-align: center middle;
+    color: $accent;
+}
+
+.login-input {
+    width: 100%;
+}
+
+#login-error {
+    color: $text-error;
+    height: auto;
+    margin: 1 0 0 0;
+}
+
+#login-submit {
+    width: 100%;
+    margin: 1 0 0 0;
+}
+
+#login-hint {
+    color: $foreground-muted;
+    margin: 1 0 0 0;
+}
+
+#saved-password-hint {
+    height: auto;
+    color: $accent;
+}

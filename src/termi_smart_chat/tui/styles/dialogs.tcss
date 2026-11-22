@@ -1,0 +1,113 @@
+/* 所有弹窗 */
+
+ModalScreen {
+    align: center middle;
+    background: $background 60%;
+}
+
+.dialog {
+    width: 64;
+    height: auto;
+    max-height: 90%;
+    padding: 1 2;
+    background: $surface;
+    border: round $border;
+}
+
+.dialog.-wide {
+    width: 90;
+}
+
+.dialog-title {
+    width: 100%;
+    color: $primary;
+    text-style: bold;
+}
+
+.dialog-body {
+    margin: 1 0 0 0;
+}
+
+.dialog-hint {
+    color: $foreground-muted;
+}
+
+.dialog-error {
+    color: $text-error;
+}
+
+.dialog-input {
+    width: 100%;
+}
+
+.dialog-buttons {
+    height: auto;
+    margin: 1 0 0 0;
+    align: right middle;
+}
+
+.dialog-buttons Button {
+    margin: 0 0 0 1;
+}
+
+#select-options {
+    height: auto;
+    max-height: 20;
+    margin: 1 0 0 0;
+}
+
+.dialog.-invite {
+    width: 100%;
+    height: 100%;
+    max-height: 100%;
+    padding: 0 1;
+}
+
+#psk-check {
+    color: $accent;
+}
+
+#pending-list {
+    height: auto;
+    max-height: 30;
+}
+
+.pending-item {
+    height: auto;
+    border-bottom: solid $border-blurred;
+    padding: 0 0 1 0;
+}
+
+#allowed-members {
+    height: auto;
+    max-height: 12;
+}
+
+.broker-line {
+    margin: 1 0 0 0;
+}
+
+.broker-line.-ok {
+    color: $success;
+}
+
+.broker-line.-down {
+    color: $error;
+}
+
+.broker-line.-muted {
+    color: $foreground-muted;
+}
+
+.dialog { max-width: 100%; }
+#invite-status { height: auto; color: $success; }
+#invite-text { height: 1fr; margin: 0; padding: 0; border: none; }
+#log-detail-text { height: 16; max-height: 60vh; }
+.dialog.-invite .dialog-buttons { height: 1; margin: 0; }
+.dialog.-invite .dialog-buttons Button {
+    height: 1;
+    min-width: 4;
+    padding: 0 1;
+    margin: 0 1 0 0;
+    border: none;
+}

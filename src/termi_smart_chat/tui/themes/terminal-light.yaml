@@ -1,0 +1,17 @@
+name: terminal-light
+dark: false
+primary: "#6D5CE7"
+secondary: "#7C6BF2"
+accent: "#8B7CF7"
+foreground: "#2C2840"
+background: "#F6F3FB"
+surface: "#FFFFFF"
+panel: "#EFEAF8"
+boost: "#E4DCF8"
+success: "#22C55E"
+warning: "#E8A317"
+error: "#E11D48"
+variables:
+  border: "#6D5CE7"
+  border-blurred: "#E0D8F0"
+  footer-key-foreground: "#6D5CE7"

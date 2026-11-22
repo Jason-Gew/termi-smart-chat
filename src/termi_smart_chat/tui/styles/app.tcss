@@ -1,0 +1,129 @@
+/* 全局：Screen、顶栏、底栏、通用状态 class。只引用主题变量。 */
+
+Screen {
+    background: $background;
+    color: $foreground;
+}
+
+.-hidden {
+    display: none;
+}
+
+#app-header {
+    height: 1;
+    background: $primary;
+    color: $background;
+    padding: 0 1;
+}
+
+#app-title {
+    color: $background;
+    text-style: bold;
+    width: auto;
+    padding: 0 2 0 0;
+}
+
+#header-spacer {
+    width: 1fr;
+}
+
+HeaderButton {
+    height: 1;
+    min-width: 0;
+    width: auto;
+    border: none;
+    padding: 0 1;
+    margin: 0 1;
+    background: $primary;
+    color: $background;
+    text-style: none;
+}
+
+HeaderButton:hover {
+    background: $boost;
+    color: $foreground;
+}
+
+HeaderButton:focus {
+    text-style: bold;
+}
+
+#mqtt-status.-ok {
+    color: $success;
+}
+
+#mqtt-status.-partial {
+    color: $warning;
+}
+
+#mqtt-status.-down {
+    color: $error;
+}
+
+#requests {
+    color: $warning;
+    text-style: bold;
+}
+
+#e2ee-status {
+    width: auto;
+    padding: 0 2;
+    color: $background;
+}
+
+#e2ee-status.-verified,
+#e2ee-status.-group {
+    color: $success;
+}
+
+#e2ee-status.-unverified {
+    color: $warning;
+}
+
+#e2ee-status.-ai {
+    color: $accent;
+}
+
+#key-hints {
+    height: 1;
+    background: $panel;
+    color: $foreground-muted;
+    padding: 0 1;
+}
+
+#key-hints-main,
+#key-hints-quit {
+    width: auto;
+    height: 1;
+    text-wrap: nowrap;
+}
+
+#key-hints-quit {
+    color: $error;
+}
+
+.presence-dot {
+    width: 2;
+    color: $foreground-muted;
+}
+
+.presence-dot.-online {
+    color: $success;
+}
+
+.presence-dot.-inactive {
+    color: $warning;
+}
+
+.presence-dot.-offline {
+    color: $foreground-muted;
+}
+
+.field-label {
+    color: $foreground-muted;
+    margin: 1 0 0 0;
+}
+
+Button.-danger {
+    color: $error;
+}

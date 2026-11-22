@@ -1,0 +1,117 @@
+import argparse
+import sys
+from pathlib import Path
+
+from loguru import logger
+
+from termi_smart_chat.ai.bot_service import LocalBotService
+from termi_smart_chat.config.app_config import PROJECT_ROOT, get_app_paths, load_app_config
+from termi_smart_chat.model.constant import BANNER
+from termi_smart_chat.model.user_meta import User
+from termi_smart_chat.repository.sqlite_repository import (
+    SqliteFileTransferRepository, SqliteMessageRepository, SqliteSessionRepository, SqliteUserRepository,
+    create_sqlite_engine,
+)
+from termi_smart_chat.service.auth_service import LocalAuthService
+from termi_smart_chat.service.base import EventSink
+from termi_smart_chat.service.chat_service import MqttChatService
+from termi_smart_chat.service.contact_service import MqttContactService
+from termi_smart_chat.service.container import AppContext, Services
+from termi_smart_chat.service.encryption import AesGcmCryptoService, FileKeyStore
+from termi_smart_chat.service.file_operation import MqttFileService
+from termi_smart_chat.service.group_service import MqttGroupService
+from termi_smart_chat.service.messenger import MqttMessenger
+from termi_smart_chat.service.mqtt_service import PahoBrokerManager
+from termi_smart_chat.service.presence_service import MqttPresenceService
+from termi_smart_chat.service.receive_journal import SqliteReceiveJournal, journal_retention
+from termi_smart_chat.util.console_font import apply_console_font
+from termi_smart_chat.util.id_generator import Snowflake
+from termi_smart_chat.util.lock import InstanceLock, InstanceLockError
+from termi_smart_chat.util.logging import setup_logging
+
+
+def build_context(root: Path) -> AppContext:
+    config = load_app_config(root)
+    paths = get_app_paths()
+    engine = create_sqlite_engine(paths.db_file)
+    users = SqliteUserRepository(engine)
+    keystore = FileKeyStore(paths.key_dir)
+    ids = Snowflake(0)
+    return AppContext(
+        config=config, paths=paths, ids=ids, users=users, sessions=SqliteSessionRepository(engine),
+        messages=SqliteMessageRepository(engine), transfers=SqliteFileTransferRepository(engine),
+        keystore=keystore, auth=LocalAuthService(users, keystore, ids),
+    )
+
+
+def build_services(ctx: AppContext, me: User, sink: EventSink) -> Services:
+    config = ctx.config
+    identity = ctx.auth.identity()
+    crypto = AesGcmCryptoService(identity)
+    broker = PahoBrokerManager(config, sink)
+    max_expiry = max((b.session_expiry_hours for b in config.enabled_brokers()), default=168)
+    journal = SqliteReceiveJournal(ctx.paths.journal_file, ctx.paths.tmp_dir, me.uuid,
+                                   journal_retention(max_expiry))
+    messenger = MqttMessenger(me, identity, config, broker, crypto, ctx.keystore)
+    presence = MqttPresenceService(me, config, broker, ctx.users, sink)
+    chat = MqttChatService(me, config, ctx.users, ctx.sessions, ctx.messages, crypto, ctx.keystore, broker,
+                           journal, messenger, presence, sink, ctx.ids)
+    contacts = MqttContactService(me, config, ctx.users, crypto, messenger, chat, presence, sink, ctx.ids)
+    groups = MqttGroupService(me, config, ctx.users, ctx.sessions, ctx.keystore, crypto, messenger, broker, chat,
+                              contacts, presence, sink, ctx.ids)
+    files = MqttFileService(me, config, ctx.paths.file_dir, ctx.users, ctx.sessions, ctx.messages, ctx.transfers,
+                            broker, messenger, chat, sink, ctx.ids)
+    for handler in (contacts, groups, files):
+        chat.add_handler(handler)
+    bots = LocalBotService(me, config, ctx.users, ctx.sessions, ctx.messages, chat, groups, sink, ctx.ids)
+    return Services(ctx=ctx, me=me, identity=identity, sink=sink, broker=broker, journal=journal, crypto=crypto,
+                    presence=presence, chat=chat, contacts=contacts, groups=groups, files=files, bots=bots)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="termi-smart-chat")
+    parser.add_argument("--home", type=Path, default=PROJECT_ROOT,
+                        help="root directory containing config/, data/, key/, file/ (default: project root)")
+    parser.add_argument("--log", action="store_true", help="show in-app runtime logs (F7)")
+    args = parser.parse_args(argv)
+    root: Path = args.home.resolve()
+    try:
+        ctx = build_context(root)
+    except (FileNotFoundError, ValueError) as e:
+        print(f"config error: {e}", file=sys.stderr)
+        return 2
+    console_sink = setup_logging()
+    from termi_smart_chat.tui.ui_logging import UiLogBuffer
+    secrets = [bot.api_key.get_secret_value() for bot in ctx.config.ai.bots]
+    for broker in ctx.config.brokers:
+        password = broker.password
+        if password is not None:
+            secrets.append(password.get_secret_value())
+    log_buffer = UiLogBuffer(secrets=tuple(secrets)) if args.log else None
+    ui_sink = log_buffer.install() if log_buffer is not None else None
+    lock = InstanceLock(ctx.paths.lock_file)
+    try:
+        lock.acquire()
+    except InstanceLockError as e:
+        logger.error("{}", e)
+        if ui_sink is not None:
+            logger.remove(ui_sink)
+        return 1
+    try:
+        apply_console_font(ctx.config.app.font_size)
+        from termi_smart_chat.tui.app import TermiChatApp
+
+        logger.info("{}", BANNER)
+        logger.remove(console_sink)
+        app = TermiChatApp(ctx, lambda me, sink: build_services(ctx, me, sink), log_buffer=log_buffer)
+        app.run()
+    finally:
+        if ui_sink is not None:
+            logger.remove(ui_sink)
+        logger.complete()
+        lock.release()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

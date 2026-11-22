@@ -1,0 +1,325 @@
+app:
+  title: Termi Smart Chat
+  you: 我
+
+login:
+  register_title: 创建本地账号
+  login_title: 解锁用户
+  name: 用户名
+  password: 密码
+  confirm: 确认密码
+  register: 注册
+  login: 登录
+  mismatch: 两次输入的密码不一致
+  working: 正在派生密钥…
+  hint: 密码只在本机使用，不会落盘。
+  password_hint: 密码提示（可选）
+  password_hint_placeholder: 可不填，只保存在本机
+  saved_hint: "提示：{hint}"
+
+header:
+  mqtt: "MQTT {connected}/{enabled}"
+  connected: 已连接
+  e2ee: E2EE
+  e2ee_verified: E2EE 已验证
+  e2ee_unverified: E2EE 未验证
+  e2ee_group: "E2EE 群密钥 v{version}"
+  local_ai: 本地 AI
+  no_session: 未选择会话
+  requests: "待处理 ({count})"
+  lang: "[EN | ZH]"
+
+menu:
+  new_chat: 新建私聊
+  search: 搜索
+  new_group: 新建群
+  upload: 上传
+  my_invite: 我的邀请
+  requests: 待处理
+  info: 信息栏
+  quit: 退出
+  theme: 主题
+  change_password: 修改密码
+  user_menu: 账号
+
+list:
+  contacts: "联系人 [{count}]"
+  groups: "群聊 [{count}]"
+  bots: "AI Bots [{count}]"
+  search_contacts: 搜索联系人…
+  search_groups: 搜索群聊…
+
+chat:
+  placeholder: 输入消息（Enter 发送，Shift+Enter / Ctrl+J 换行）
+  need_key: 请先设置密钥后才能发送
+  send: 发送
+  file: 文件
+  members: "{count} 人"
+  offline: "{count} 人不在线"
+  broker: "Broker：{name}"
+  readonly: 只读
+  empty: 选择联系人、群聊或 Bot 开始聊天。
+  open: 打开
+  resend: 重新发送
+  failed: 发送失败
+  sending: 发送中…
+  streaming: 生成中…
+  incomplete: 未完成
+  load_more: 加载更早的消息
+  mention_hint: "Tab 补全：{names}"
+  bot_via: "{bot} · {host}"
+  notice: 公告
+
+info:
+  group_info: 群信息
+  contact_info: 联系人
+  bot_info: AI Bot
+  owner: "群主：{name}"
+  broker: "Broker：{name}"
+  key_psk: "密钥 v{version} · PSK {psk}"
+  psk_on: 开
+  psk_off: 关
+  psk_check: "PSK 校验码：{code}"
+  topics: MQTT Topic
+  topic_send: 发送（对方收件箱）：
+  topic_recv: 接收（我的收件箱）：
+  topic_msg: 消息：
+  topic_announcement: 公告：
+  members: "成员 ({count})"
+  encryption: 加密
+  algorithm: X25519 + AES-256-GCM
+  fingerprint: 指纹
+  verified: 已验证
+  unverified: 未验证（首次信任）
+  mark_verified: 标记为已验证
+  mark_unverified: 取消验证
+  psk_compare: 双方校验码一致即表示 PSK 相同。
+  key_unset: 未设置密钥，不能发送
+  key_wait: 等待对方确认
+  key_ok: 密钥已确认
+  psk_settings: 密钥设置
+  last_seen: "最后在线：{ago}（{local}）"
+  never_seen: "最后在线：从未"
+  shared_files: "共享文件 ({count})"
+  invite_member: 邀请成员
+  group_invite: 入群邀请
+  announcement: 编辑公告
+  leave: 退出群聊
+  dissolve: 解散群聊
+  add_bot: 添加 Bot
+  remove_member: 移除
+  bot_permission: 权限
+  bot_leave: 移除我的 Bot
+  role_owner: 群主
+  role_member: 成员
+  role_bot: Bot
+  via: "由 {host} 托管"
+  history_on: 可读历史
+  model: "模型：{model}"
+  host: "主机：{host}"
+  context: "上下文：{count} 条"
+  status: "状态：{status}"
+  idle: 空闲
+  generating: 生成中
+
+presence:
+  online: 在线
+  inactive: 不活跃
+  offline: 离线
+  minutes_ago: "{n} 分钟前"
+  hours_ago: "{n} 小时前"
+  days_ago: "{n} 天前"
+
+dialog:
+  ok: 确定
+  cancel: 取消
+  close: 关闭
+  confirm: 确认
+  approve: 批准
+  reject: 拒绝
+  saved: "已保存到 {path}"
+  copy: 复制
+  invite_copied: 已复制邀请
+  gen_qr: 生成二维码图片
+  choose_broker: 选择 Broker
+  choose_contact: 选择联系人
+  choose_bot: 选择 Bot
+  my_invite_title: "我的邀请（{broker}）"
+  group_invite_title: "入群邀请：{name}"
+  invite_hint: 分享文本或二维码，并通过其他渠道核对指纹。
+  import_title: 新建私聊
+  import_hint: 粘贴邀请（tsc://invite/...）或二维码图片路径。
+  import: 导入
+  contacts_title: 选择联系人开始私聊
+  confirm_contact: "添加 {name}？\n指纹：{fingerprint}"
+  confirm_group: "申请加入群 {group}（群主 {name}）？"
+  new_group_title: 新建群
+  group_name: 群名称
+  group_description: 简介（可选）
+  create: 创建
+  pending_title: 待处理请求
+  pending_contact: "{name} 请求添加你为联系人\n指纹：{fingerprint}"
+  pending_group: "{name} 申请加入 {group}\n指纹：{fingerprint}"
+  pending_bot: "{name} 申请把 Bot {bot} 加入 {group}"
+  no_pending: 没有待处理的请求。
+  bot_permission_title: "Bot 权限：{bot}"
+  read_history: 允许读取群历史
+  allowed_members: 允许 @ 该 Bot 的成员
+  psk_title: 密钥设置
+  psk_hint: 64 位 hex 或 44 位 Base64（32 字节），请通过其他可信渠道交换。保存后会发送 Ping，对方用同一密钥回复 Pong，对话里留下系统记录。未设置或停用后不能发送。
+  psk_disable_confirm: 停用后双方都不能再发送，历史消息会保留，并通知对方同时停用。继续？
+  psk_value: PSK
+  psk_check: "校验码：{code}"
+  psk_generate: 随机生成
+  psk_copy: 复制
+  psk_copied: 已复制 PSK 到剪贴板
+  psk_disable: 停用密钥
+  psk_invalid: PSK 解码后必须正好是 32 字节
+  announcement_title: 群公告
+  announcement_hint: 留空表示清除公告。
+  publish: 发布
+  upload_title: 上传文件
+  upload_hint: 要发送的文件路径
+  send: 发送
+  broker_panel: Broker 状态
+  broker_line: "{name}  {endpoint}  {state}"
+  broker_error: "  最近错误：{error}"
+  broker_retry: "  下次重连：{time}"
+  broker_connected: 已连接
+  broker_disconnected: 未连接
+  broker_disabled: 已停用
+  offline_inactive: "{name} 已 {minutes} 分钟未活跃，可能不在线，继续发送可能丢失。仍要发送吗？"
+  offline_offline: "{name} 已超过 24 小时未在线，继续发送可能丢失。仍要发送吗？"
+  leave_confirm: "退出群聊 {name}？"
+  dissolve_confirm: "解散 {name} 后所有成员的会话都变为只读，继续吗？"
+  remove_confirm: "把 {name} 移出群聊？"
+  password_title: 修改密码
+  old_password: 当前密码
+  new_password: 新密码
+  password_changed: 密码已修改
+  theme_title: 选择主题
+
+notice:
+  waiting_expired: 有一条等待群密钥的消息已过期。
+  request_expired: 有一个待处理请求已过期。
+  contact_accepted: "{name} 已接受你的联系人请求。"
+  join_requested: "已发送入群申请：{name}。"
+  bot_requested: "已申请添加 {name}，等待群主批准。"
+  contact_requested: "已向 {name} 发送联系人请求。"
+  new_request: 有新的待处理请求（Ctrl+R）。
+  psk_disabled: "{name} 已停用密钥，不能再发送。"
+  theme_fallback: "找不到主题 {name}，已回退到 terminal-dark。"
+  theme_skipped: "已跳过主题文件 {file}：{reason}"
+  copied: 已复制
+
+system:
+  group_created: "已创建群 {name}。"
+  member_joined: "{name} 加入了群聊。"
+  member_removed: "{name} 已被移出群聊。"
+  group_dissolved: 群聊已解散。
+  group_left: 你已退出群聊。
+  announcement: "[公告] {content}"
+  announcement_cleared: 公告已清除。
+  bot_added: "Bot {name} 已加入群聊。"
+  bot_removed: "Bot {name} 已离开群聊。"
+  bot_updated: "Bot {name} 的权限已更新。"
+  joined_group: "你已加入 {name}。"
+  you_were_removed: 你已被移出群聊。
+  psk_disabled: 密钥已停用。历史消息保留，输入和发送已关闭。
+  psk_disabled_remote: 对方已停用密钥。历史消息保留，输入和发送已关闭。
+  psk_saved: 密钥已保存。
+  psk_ping_sent: 已发送 Ping，等待对方返回 Pong。
+  psk_ping_failed: 密钥已保存，但 Ping 没能发出。
+  psk_pong_sent: 收到对方 Ping，密钥一致，已回复 Pong。
+  psk_pong_failed: 收到对方 Ping，密钥一致，但 Pong 没能发出。
+  psk_pong: 收到对方 Pong，密钥已确认。
+
+error:
+  broker_unavailable: "Broker {broker} 未连接。"
+  keystore_unsupported: 不支持的密钥库格式。
+  keystore_exists: 该用户的密钥库已存在。
+  keystore_missing: "找不到密钥库：{path}"
+  wrong_password: 密码错误。
+  not_logged_in: 尚未登录。
+  name_required: 请输入名称。
+  password_too_short: "密码至少 {min} 个字符。"
+  password_hint_invalid: "密码提示只能使用可见字符，且不超过 {max} 个字符。"
+  password_hint_leaks: 密码提示不能包含密码。
+  already_registered: 本机已有账号。
+  not_registered: 本机没有账号。
+  keystore_mismatch: 密钥库与本机账号不一致。
+  session_readonly: "Broker {broker} 未配置或已停用，会话只读。"
+  peer_unreachable: "无法联系 {name}。"
+  group_key_missing: "缺少群密钥 v{version}。"
+  subscribe_failed: "订阅 {topic} 失败：{reason}"
+  journal_write: 无法写入接收日志，已暂停接收消息。
+  decrypt_failed: "解密失败（{name}）：请检查 PSK 或等待密钥更新。"
+  crypto_failed: 解密或验签失败。
+  crypto_invalid_peer_key: 对方公钥无效。
+  key_changed: "{name} 的公钥发生变化，已拒绝。"
+  session_not_found: 会话不存在。
+  use_bot_service: 该会话请使用 AI Bot。
+  session_inactive: 会话只读。
+  empty_message: 消息为空。
+  text_too_long: 消息太长。
+  bot_not_found: 找不到 Bot。
+  cannot_resend: 这条消息无法重新发送。
+  psk_not_supported: 该会话不支持 PSK。
+  psk_required: 请先设置密钥。
+  psk_peer_not_notified: 本机密钥已停用，但不能通知对方。请让对方也打开密钥设置并停用。
+  invite_invalid: 邀请无效。
+  invite_signature: 邀请签名无效。
+  invite_expired: 邀请已过期。
+  qr_unreadable: 无法从图片中识别二维码。
+  invite_self: 这是你自己的邀请。
+  invite_broker_unknown: "请先在 config.yaml 中添加 Broker {endpoint}。"
+  request_not_found: 请求不存在。
+  contact_not_found: 联系人不存在。
+  not_owner: 只有群主可以执行此操作。
+  send_key_failed: "无法向 {name} 发送群密钥。"
+  group_full: "群成员最多 {max} 人。"
+  broker_mismatch: 该联系人绑定在其他 Broker 上。
+  member_not_found: 成员不存在。
+  already_member: 你已经是该群成员。
+  file_not_found: "找不到文件：{path}"
+  file_too_large: "文件超过 {max} MiB 上限。"
+  file_not_ready: 文件尚未就绪。
+  group_file_unsupported: 群聊暂不支持发送文件，请改用点对点发送。
+  file_ack_timeout: 对方没有确认接收，文件发送已停止。
+  ai_failed: "AI 请求失败：{reason}"
+  ai_busy: Bot 正在生成中。
+  unexpected: "意外错误：{error}"
+  ai_timeout: 请求超时
+  ai_interrupted: 连接中断
+
+ai:
+  group_prompt: "你正在群聊「{group}」中，以 {bot} 的身份回答。"
+  truncated: "（内容过长，已截断）"
+  incomplete: "（回答未完成）"
+
+upgrade:
+  technical: 技术详情
+  log_detail: 详情
+  sessions: 会话
+  logs: 日志
+  contact_only: "只能设置联系人的备注"
+  remark_invalid: "备注最多64个字符，不允许换行或控制字符"
+  remark: "设置备注"
+  original: "原始名称：{name}"
+  search: "搜索名称或备注…"
+  new_notice: "{name}：{count} 条新消息"
+  new_content: "有新内容 · 回到底部"
+  new_count: "新消息 ({count}) · 回到底部"
+  layout: "布局设置"
+  adjust: "调整宽度"
+  restore: "恢复启动值"
+  left_width: "左栏宽度（20–60 字符列）"
+  right_width: "右栏宽度（24–80 字符列）"
+  width_invalid: "左栏需为20–60，右栏需为24–80的整数"
+  log_filter: "筛选模块或文本"
+  pause: "暂停"
+  resume: "继续"
+  follow: "跟随"
+  clear: "清空"
+  log_status: "运行日志 · 已淘汰 {dropped} 条 · F7 收起"
+  open_failed: "保存或打开失败；已保存路径（如有）：{path}"

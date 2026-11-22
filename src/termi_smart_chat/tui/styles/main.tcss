@@ -1,0 +1,484 @@
+/* 三栏布局、会话列表、消息、文件卡片、输入框、信息栏 */
+
+#main-body {
+    height: 1fr;
+}
+
+/* ---------------- 左栏 ---------------- */
+
+#session-list {
+    width: $sidebar-left;
+    background: $surface;
+    border: round $border-blurred;
+}
+
+#session-list:focus-within {
+    border: round $border;
+}
+
+.list-section {
+    height: 1fr;
+    overflow: hidden;
+}
+
+#contacts-section,
+#groups-section,
+#bots-section {
+    height: 1fr;
+}
+
+.section-title {
+    color: $primary;
+    text-style: bold;
+    padding: 0 1;
+    margin: 1 0 0 0;
+}
+
+.list-search {
+    margin: 0 1;
+    height: 3;
+}
+
+.entry-list {
+    height: 1fr;
+    background: $surface;
+}
+
+.session-entry {
+    height: 1;
+    background: $surface;
+}
+
+.session-entry.-highlight {
+    background: $boost;
+}
+
+.session-entry.-selected {
+    background: $primary-muted;
+}
+
+.entry-row {
+    height: 1;
+    padding: 0 1;
+}
+
+.entry-name {
+    width: auto;
+    max-width: 1fr;
+    text-overflow: ellipsis;
+    text-wrap: nowrap;
+}
+
+.entry-spacer {
+    width: 1fr;
+    height: 1;
+}
+
+.session-entry.-unread .entry-name {
+    text-style: bold;
+}
+
+.entry-extra {
+    width: auto;
+    color: $foreground-muted;
+    padding: 0 1;
+}
+
+.unread-badge {
+    width: auto;
+    color: $primary;
+    padding: 0;
+    text-style: bold;
+}
+
+/* ---------------- 中栏 ---------------- */
+
+#chat-view {
+    width: 1fr;
+    background: $background;
+    border: round $border-blurred;
+}
+
+#chat-view:focus-within {
+    border: round $border;
+}
+
+#chat-header {
+    height: auto;
+    padding: 0 1;
+    border-bottom: solid $border-blurred;
+}
+
+#chat-title {
+    text-style: bold;
+}
+
+#chat-subtitle {
+    color: $foreground-muted;
+}
+
+#announcement-bar {
+    background: $panel;
+    color: $warning;
+    padding: 0 1;
+}
+
+#message-list {
+    height: 1fr;
+    padding: 0 1;
+}
+
+.date-separator {
+    width: 100%;
+    content-align: center middle;
+    color: $foreground-muted;
+    margin: 1 0 0 0;
+}
+
+.message {
+    width: 100%;
+    height: auto;
+    margin: 1 0 0 0;
+    padding: 0 1;
+    background: transparent;
+}
+
+.message-spacer {
+    width: 1fr;
+}
+
+.message-bubble {
+    width: 70%;
+    height: auto;
+    padding: 0 1;
+    background: $surface;
+    border: round $border-blurred;
+}
+
+.message.-self .message-bubble {
+    background: $primary-muted;
+    border: round $primary;
+}
+
+.message.-bot .message-bubble {
+    border: round $accent;
+}
+
+.message.-failed .message-bubble {
+    border: round $error;
+}
+
+.message.-system {
+    background: transparent;
+    padding: 0;
+}
+
+.system-text {
+    width: 100%;
+    content-align: center middle;
+    color: $foreground-muted;
+    text-style: italic;
+}
+
+.message-meta {
+    height: 1;
+}
+
+.message-sender {
+    color: $secondary;
+    text-style: bold;
+    width: auto;
+}
+
+.message.-bot .message-sender {
+    color: $accent;
+}
+
+.message-status {
+    width: 1fr;
+    padding: 0 1;
+    color: $foreground-muted;
+}
+
+.message.-failed .message-status {
+    color: $text-error;
+}
+
+.message.-streaming .message-status {
+    color: $accent;
+}
+
+.message-time {
+    width: auto;
+    color: $foreground-muted;
+}
+
+.message-body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+}
+
+.message.-failed .message-body {
+    color: $text-error;
+}
+
+.resend-button {
+    height: 1;
+    min-width: 0;
+    width: auto;
+    border: none;
+    padding: 0 1;
+    color: $warning;
+    background: $panel;
+}
+
+.file-card {
+    height: 3;
+    width: 100%;
+    max-width: 90;
+    border: round $border-blurred;
+    padding: 0 1;
+    background: $surface;
+}
+
+.file-card.-failed {
+    border: round $error;
+}
+
+.file-icon {
+    width: auto;
+    color: $accent;
+    padding: 0 1 0 0;
+}
+
+.file-name {
+    width: 1fr;
+}
+
+.file-size {
+    width: auto;
+    color: $foreground-muted;
+    padding: 0 1;
+}
+
+.file-progress {
+    width: 24;
+}
+
+.file-open {
+    height: 1;
+    min-width: 0;
+    width: auto;
+    border: none;
+    padding: 0 1;
+    background: $primary;
+    color: $background;
+}
+
+#mention-bar {
+    height: 1;
+    padding: 0 1;
+    color: $accent;
+    background: $panel;
+}
+
+#composer-row {
+    height: 3;
+    padding: 0 1;
+}
+
+#composer {
+    width: 1fr;
+    height: 3;
+    border: round $border-blurred;
+}
+
+#composer:focus {
+    border: round $border;
+}
+
+#composer.-readonly {
+    color: $foreground-muted;
+}
+
+#btn-file {
+    min-width: 8;
+    height: 3;
+    margin: 0 1 0 0;
+}
+
+#btn-send {
+    min-width: 8;
+    height: 3;
+    margin: 0 0 0 1;
+}
+
+/* ---------------- 右栏 ---------------- */
+
+#info-panel {
+    width: $sidebar-right;
+    background: $surface;
+    border: round $border-blurred;
+    padding: 0 1;
+}
+
+#info-panel:focus-within {
+    border: round $border;
+}
+
+.info-title {
+    color: $primary;
+    text-style: bold;
+    margin: 1 0 0 0;
+}
+
+.info-name {
+    width: 1fr;
+    text-style: bold;
+}
+
+.info-role {
+    width: auto;
+    color: $foreground-muted;
+    padding: 0 1;
+}
+
+.info-line {
+    width: 100%;
+}
+
+.info-line.-muted {
+    color: $foreground-muted;
+}
+
+.info-line.-verified {
+    color: $success;
+}
+
+.info-line.-unverified {
+    color: $warning;
+}
+
+.info-line.-streaming {
+    color: $accent;
+}
+
+.fingerprint {
+    color: $accent;
+}
+
+.topic {
+    color: $foreground;
+}
+
+.member-row {
+    height: 1;
+}
+
+.member-detail {
+    padding: 0 0 0 2;
+}
+
+.info-button {
+    width: 100%;
+    height: 1;
+    min-width: 0;
+    border: none;
+    margin: 1 0 0 0;
+    background: $panel;
+    color: $foreground;
+}
+
+.info-button:hover {
+    background: $boost;
+}
+
+.info-button.-small {
+    width: auto;
+    margin: 0 0 0 1;
+}
+
+.file-row {
+    height: 1;
+}
+
+.file-row-name {
+    width: 1fr;
+}
+
+.file-row-size {
+    width: auto;
+    color: $foreground-muted;
+}
+
+
+/* Reading layout and responsive panels. */
+#session-list { height: 1fr; }
+.entry-list { height: 1fr; }
+.unread-badge { text-wrap: nowrap; }
+.message { padding: 0; }
+.message-bubble { width: auto; max-width: 85%; border: none; padding: 0 1; }
+.message-body { width: auto; max-width: 88; }
+.message.-self .message-bubble, .message.-bot .message-bubble,
+.message.-failed .message-bubble { border: none; }
+.message.-failed .message-body { color: $foreground; }
+.message-meta { width: auto; }
+.message-sender { width: auto; }
+.message-status { width: auto; }
+/* 对方时间紧跟名字，间隔一个 tab，不随正文或文件名拉长。 */
+.message-time { padding-left: 8; }
+.message.-continuation { margin-top: 0; }
+.message.-continuation .message-sender { visibility: hidden; }
+.message.-continuation .message-meta { dock: right; width: 7; }
+.message.-continuation .message-sender { display: none; }
+.message.-continuation .message-time { padding-left: 1; }
+.message.-self .message-meta { width: 100%; }
+.message.-self .message-sender { width: 1fr; }
+.message.-self .message-time { padding-left: 1; }
+.message.-self.-continuation .message-meta { dock: right; width: 7; }
+.message-status:empty { display: none; }
+.message-body MarkdownParagraph { margin: 0 0 1 0; }
+.message-body MarkdownParagraph:last-child { margin-bottom: 0; }
+ChatView.-ai .message-spacer { display: none; }
+ChatView.-ai .message-bubble { width: 100%; max-width: 110; background: $background; }
+ChatView.-ai .message.-self .message-bubble { background: $primary-muted; }
+ChatView.-ai .message-body { width: 100%; max-width: 108; }
+.message.-bot .message-bubble { width: 100%; max-width: 100%; }
+.message.-bot .message-body { width: 100%; max-width: 108; }
+.message.-bot .message-spacer { display: none; }
+.file-card { height: auto; border: none; padding: 0; }
+.file-card.-failed { border: none; }
+.file-summary { height: 1; }
+.file-name, .file-row-name { text-overflow: ellipsis; text-wrap: nowrap; }
+.file-progress { width: 100%; }
+.file-state { color: $text-error; height: auto; }
+#composer-row.-height-3 { height: 3; }
+#composer-row.-height-4 { height: 4; }
+#composer-row.-height-5 { height: 5; }
+#composer-row.-height-6 { height: 6; }
+#composer { height: 100%; }
+#jump-latest { height: 1; min-width: 0; border: none; width: 100%; }
+#main-body { layers: base overlay; }
+MainScreen.-info-hidden #info-panel { display: none; }
+MainScreen.-narrow #info-panel {
+    layer: overlay; position: absolute; dock: right; height: 100%; max-width: 100%;
+}
+MainScreen.-compact #session-list { display: none; }
+MainScreen.-sessions-hidden #session-list { display: none; }
+MainScreen.-compact.-sessions-shown #session-list {
+    display: block; layer: overlay; position: absolute; dock: left; height: 100%; max-width: 100%;
+}
+MainScreen.-compact #btn-file, MainScreen.-compact #btn-send { min-width: 4; }
+#total-unread { width: auto; color: $text-warning; text-style: bold; }
+#login-box { max-width: 100%; }
+
+#log-panel { height: 25%; min-height: 6; max-height: 12; border-top: solid $border; background: $surface; }
+#log-controls { height: 3; }
+#log-controls Button { height: 3; min-width: 3; padding: 0 1; }
+#log-level { width: 16; }
+#log-filter { width: 1fr; }
+#log-status { height: 1; color: $foreground-muted; }
+#log-lines { height: 1fr; }
+MainScreen { layers: base overlay; }
+MainScreen.-short #log-panel { layer: overlay; dock: bottom; position: absolute; height: 100%; max-height: 100%; }

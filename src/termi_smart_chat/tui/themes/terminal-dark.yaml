@@ -1,0 +1,16 @@
+name: terminal-dark
+dark: true
+primary: "#22D3EE"           # 青色：聚焦边框、发送按钮、未读徽标
+secondary: "#38BDF8"
+accent: "#2DD4BF"
+foreground: "#D6DEE8"
+background: "#0A0F1A"
+surface: "#0F1724"
+panel: "#131E2E"
+success: "#4ADE80"           # online 状态圆点
+warning: "#FBBF24"           # inactive 状态圆点
+error: "#F87171"
+variables:
+  border: "#22D3EE"
+  border-blurred: "#1E3A4C"
+  footer-key-foreground: "#22D3EE"

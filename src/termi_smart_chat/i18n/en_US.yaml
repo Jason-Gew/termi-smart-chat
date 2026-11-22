@@ -1,0 +1,329 @@
+app:
+  title: Termi Smart Chat
+  you: you
+
+login:
+  register_title: Create local account
+  login_title: Unlock user
+  name: Username
+  password: Password
+  confirm: Confirm password
+  register: Register
+  login: Log in
+  mismatch: Passwords do not match
+  working: Deriving key...
+  hint: The password never leaves this device and is not stored.
+  password_hint: Password hint (optional)
+  password_hint_placeholder: Optional. Stored only on this device.
+  saved_hint: "Hint: {hint}"
+
+header:
+  mqtt: "MQTT {connected}/{enabled}"
+  connected: Connected
+  e2ee: E2EE
+  e2ee_verified: E2EE Verified
+  e2ee_unverified: E2EE Unverified
+  e2ee_group: "E2EE Group Key v{version}"
+  local_ai: Local AI
+  no_session: No session
+  requests: "Requests ({count})"
+  lang: "[EN | ZH]"
+
+menu:
+  new_chat: New Chat
+  search: Search
+  new_group: New Group
+  upload: Upload
+  my_invite: My Invite
+  requests: Requests
+  info: Info
+  quit: Quit
+  theme: Theme
+  change_password: Change password
+  user_menu: Account
+
+list:
+  contacts: "Contacts [{count}]"
+  groups: "Groups [{count}]"
+  bots: "AI Bots [{count}]"
+  search_contacts: Search contacts...
+  search_groups: Search groups...
+
+chat:
+  placeholder: Type a message (Enter send, Shift+Enter / Ctrl+J newline)
+  need_key: Set a key before you can send
+  send: Send
+  file: File
+  members: "{count} members"
+  offline: "{count} offline"
+  broker: "Broker: {name}"
+  readonly: Read only
+  empty: Select a contact, group or bot to start chatting.
+  open: Open
+  resend: Resend
+  failed: Failed
+  sending: Sending...
+  streaming: Generating...
+  incomplete: Incomplete
+  load_more: Load earlier messages
+  mention_hint: "Tab to complete: {names}"
+  bot_via: "{bot} · {host}"
+  notice: Notice
+
+info:
+  group_info: Group Info
+  contact_info: Contact
+  bot_info: AI Bot
+  owner: "Owner: {name}"
+  broker: "Broker: {name}"
+  key_psk: "Key v{version} · PSK {psk}"
+  psk_on: "on"
+  psk_off: "off"
+  psk_check: "PSK check code: {code}"
+  topics: MQTT Topic
+  topic_send: "Send (peer inbox):"
+  topic_recv: "Receive (my inbox):"
+  topic_msg: "Messages:"
+  topic_announcement: "Announcement:"
+  members: "Members ({count})"
+  encryption: Encryption
+  algorithm: X25519 + AES-256-GCM
+  fingerprint: Fingerprint
+  verified: Verified
+  unverified: Unverified (TOFU)
+  mark_verified: Mark as verified
+  mark_unverified: Mark as unverified
+  psk_compare: Matching check codes mean the PSKs are the same.
+  key_unset: No key set; sending is disabled
+  key_wait: Waiting for the other side
+  key_ok: Key confirmed
+  psk_settings: Key settings
+  last_seen: "Last seen: {ago} ({local})"
+  never_seen: "Last seen: never"
+  shared_files: "Shared Files ({count})"
+  invite_member: Invite member
+  group_invite: Group invite
+  announcement: Edit announcement
+  leave: Leave group
+  dissolve: Dissolve group
+  add_bot: Add bot
+  remove_member: Remove
+  bot_permission: Permission
+  bot_leave: Remove my bot
+  role_owner: Owner
+  role_member: Member
+  role_bot: Bot
+  via: "via {host}"
+  history_on: history
+  model: "Model: {model}"
+  host: "Host: {host}"
+  context: "Context: {count} messages"
+  status: "Status: {status}"
+  idle: idle
+  generating: generating
+
+presence:
+  online: online
+  inactive: inactive
+  offline: offline
+  minutes_ago: "{n} min ago"
+  hours_ago: "{n} h ago"
+  days_ago: "{n} d ago"
+
+dialog:
+  ok: OK
+  cancel: Cancel
+  close: Close
+  confirm: Confirm
+  approve: Approve
+  reject: Reject
+  saved: "Saved to {path}"
+  copy: Copy
+  invite_copied: Invite copied
+  gen_qr: Gen QR Code
+  choose_broker: Choose broker
+  choose_contact: Choose a contact
+  choose_bot: Choose a bot
+  my_invite_title: "My invite ({broker})"
+  group_invite_title: "Group invite: {name}"
+  invite_hint: Share the text or QR code. Verify the fingerprint out of band.
+  import_title: New chat
+  import_hint: Paste an invite (tsc://invite/...) or the path of a QR image.
+  import: Import
+  contacts_title: Start chat with a contact
+  confirm_contact: "Add {name}?\nFingerprint: {fingerprint}"
+  confirm_group: "Request to join group {group} (owner {name})?"
+  new_group_title: New group
+  group_name: Group name
+  group_description: Description (optional)
+  create: Create
+  pending_title: Pending requests
+  pending_contact: "Contact request from {name}\nFingerprint: {fingerprint}"
+  pending_group: "{name} wants to join {group}\nFingerprint: {fingerprint}"
+  pending_bot: "{name} wants to add bot {bot} to {group}"
+  no_pending: No pending requests.
+  bot_permission_title: "Bot permission: {bot}"
+  read_history: Allow reading group history
+  allowed_members: Members allowed to @ this bot
+  psk_title: Key settings
+  psk_hint: >-
+    64 hex chars or 44 Base64 chars (32 bytes). Exchange it over another trusted channel.
+    Saving sends a Ping; the other side replies Pong when the key matches. Sending stays off until a key is set.
+  psk_disable_confirm: >-
+    Disabling stops sending on both sides and keeps the history. The other side is told to disable too. Continue?
+  psk_value: PSK
+  psk_check: "Check code: {code}"
+  psk_generate: Generate
+  psk_copy: Copy
+  psk_copied: PSK copied to clipboard
+  psk_disable: Disable key
+  psk_invalid: PSK must decode to exactly 32 bytes
+  announcement_title: Group announcement
+  announcement_hint: Leave empty to clear the announcement.
+  publish: Publish
+  upload_title: Upload file
+  upload_hint: Path of the file to send
+  send: Send
+  broker_panel: Brokers
+  broker_line: "{name}  {endpoint}  {state}"
+  broker_error: "  last error: {error}"
+  broker_retry: "  next retry: {time}"
+  broker_connected: connected
+  broker_disconnected: disconnected
+  broker_disabled: disabled
+  offline_inactive: "{name} has been inactive for {minutes} minutes and may be offline. The message may be lost. Send anyway?"
+  offline_offline: "{name} has not been online for more than 24 hours. The message may be lost. Send anyway?"
+  leave_confirm: "Leave group {name}?"
+  dissolve_confirm: "Dissolving {name} makes it read-only for everyone. Continue?"
+  remove_confirm: "Remove {name} from the group?"
+  password_title: Change password
+  old_password: Current password
+  new_password: New password
+  password_changed: Password changed
+  theme_title: Choose theme
+
+notice:
+  waiting_expired: A message waiting for a group key has expired.
+  request_expired: A pending request has expired.
+  contact_accepted: "{name} accepted your contact request."
+  join_requested: "Join request sent for {name}."
+  bot_requested: "Requested to add {name}; waiting for the owner."
+  contact_requested: "Contact request sent to {name}."
+  new_request: You have a new pending request (Ctrl+R).
+  psk_disabled: "{name} disabled the key. Sending is turned off."
+  theme_fallback: "Theme {name} not found, using terminal-dark."
+  theme_skipped: "Theme file {file} skipped: {reason}"
+  copied: Copied
+
+system:
+  group_created: "Group {name} created."
+  member_joined: "{name} joined the group."
+  member_removed: "{name} was removed from the group."
+  group_dissolved: The group has been dissolved.
+  group_left: You left the group.
+  announcement: "[Notice] {content}"
+  announcement_cleared: Announcement cleared.
+  bot_added: "Bot {name} joined the group."
+  bot_removed: "Bot {name} left the group."
+  bot_updated: "Bot {name} permission updated."
+  joined_group: "You joined {name}."
+  you_were_removed: You were removed from the group.
+  psk_disabled: The key is off. History stays, and sending is turned off.
+  psk_disabled_remote: The other side turned the key off. History stays, and sending is turned off.
+  psk_saved: Key saved.
+  psk_ping_sent: Ping sent. Waiting for Pong.
+  psk_ping_failed: Key saved, but the Ping could not be sent.
+  psk_pong_sent: Ping received and the key matches. Pong sent.
+  psk_pong_failed: Ping received and the key matches, but the Pong could not be sent.
+  psk_pong: Pong received. The key is confirmed.
+
+error:
+  broker_unavailable: "Broker {broker} is not connected."
+  keystore_unsupported: Unsupported keystore format.
+  keystore_exists: A keystore already exists for this user.
+  keystore_missing: "Keystore not found: {path}"
+  wrong_password: Wrong password.
+  not_logged_in: Not logged in.
+  name_required: Name is required.
+  password_too_short: "Password must be at least {min} characters."
+  password_hint_invalid: "Use visible characters only, at most {max}."
+  password_hint_leaks: The hint must not contain the password.
+  already_registered: An account already exists.
+  not_registered: No local account.
+  keystore_mismatch: Keystore does not match the local account.
+  session_readonly: "Broker {broker} is not configured or disabled; the session is read-only."
+  peer_unreachable: "{name} cannot be reached."
+  group_key_missing: "Group key v{version} is missing."
+  subscribe_failed: "Subscribe to {topic} failed: {reason}"
+  journal_write: Cannot write the receive journal; incoming messages are paused.
+  decrypt_failed: "Decryption failed ({name}): check the PSK or wait for a key update."
+  crypto_failed: Decryption or signature verification failed.
+  crypto_invalid_peer_key: The peer public key is invalid.
+  key_changed: "Public key of {name} changed; rejected."
+  session_not_found: Session not found.
+  use_bot_service: Use the AI bot for this session.
+  session_inactive: The session is read-only.
+  empty_message: Message is empty.
+  text_too_long: Message is too long.
+  bot_not_found: Bot not found.
+  cannot_resend: This message cannot be resent.
+  psk_not_supported: PSK is not supported for this session.
+  psk_required: Set a key first.
+  psk_peer_not_notified: >-
+    The key is off here, but the other side was not notified. Ask them to disable it in Key settings too.
+  invite_invalid: Invalid invite.
+  invite_signature: Invite signature is invalid.
+  invite_expired: The invite has expired.
+  qr_unreadable: No QR code could be read from the image.
+  invite_self: This is your own invite.
+  invite_broker_unknown: "Add the broker {endpoint} to config.yaml first."
+  request_not_found: Request not found.
+  contact_not_found: Contact not found.
+  not_owner: Only the group owner can do this.
+  send_key_failed: "Could not send the group key to {name}."
+  group_full: "A group can have at most {max} members."
+  broker_mismatch: The contact is bound to a different broker.
+  member_not_found: Member not found.
+  already_member: You are already a member of this group.
+  file_not_found: "File not found: {path}"
+  file_too_large: "File exceeds the {max} MiB limit."
+  file_not_ready: The file is not available yet.
+  group_file_unsupported: Group chats cannot send files yet. Send it in a direct chat instead.
+  file_ack_timeout: The other side did not acknowledge the file, so sending stopped.
+  ai_failed: "AI request failed: {reason}"
+  ai_busy: The bot is already generating.
+  unexpected: "Unexpected error: {error}"
+  ai_timeout: request timed out
+  ai_interrupted: connection interrupted
+
+ai:
+  group_prompt: "You are in the group chat \"{group}\", answering as {bot}."
+  truncated: "(Content too long, truncated)"
+  incomplete: "(Answer incomplete)"
+
+upgrade:
+  technical: Technical details
+  log_detail: Details
+  sessions: Sessions
+  logs: Logs
+  contact_only: "Remarks are available for contacts only"
+  remark_invalid: "Use at most 64 characters without control characters"
+  remark: "Contact remark"
+  original: "Original name: {name}"
+  search: "Search name or remark…"
+  new_notice: "{name}: {count} new messages"
+  new_content: "New content · Jump to latest"
+  new_count: "New messages ({count}) · Jump to latest"
+  layout: "Layout settings"
+  adjust: "Adjust widths"
+  restore: "Restore startup values"
+  left_width: "Left width (20–60 columns)"
+  right_width: "Right width (24–80 columns)"
+  width_invalid: "Left must be 20–60 and right 24–80"
+  log_filter: "Filter module or text"
+  pause: "Pause"
+  resume: "Resume"
+  follow: "Follow"
+  clear: "Clear"
+  log_status: "Runtime log · {dropped} evicted · F7 hide"
+  open_failed: "Could not save/open; saved path if available: {path}"
