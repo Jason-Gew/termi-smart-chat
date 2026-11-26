@@ -262,7 +262,7 @@ async def test_ack_timeout_fails_the_send(tmp_path, monkeypatch):
     assert stored.status == TransferStatus.FAILED
 
 
-def test_existing_table_gains_received_bits(tmp_path):
+def test_existing_table_is_not_altered(tmp_path):
     import sqlite3
     path = tmp_path / "old.db"
     conn = sqlite3.connect(path)
@@ -272,7 +272,7 @@ def test_existing_table_gains_received_bits(tmp_path):
     engine = create_sqlite_engine(path)
     with engine.connect() as db:
         names = [row[1] for row in db.execute(__import__("sqlalchemy").text("PRAGMA table_info(file_transfer)"))]
-    assert "received_bits" in names
+    assert "received_bits" not in names
     engine.dispose()
 
 

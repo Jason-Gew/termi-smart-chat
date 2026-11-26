@@ -48,6 +48,11 @@ class SessionRepository(ABC):
         ...
 
     @abstractmethod
+    def delete(self, session_id: int) -> None:
+        """Delete session and dependent history atomically."""
+        ...
+
+    @abstractmethod
     def list_members(self, session_id: int) -> list[SessionMember]:
         ...
 
@@ -78,6 +83,11 @@ class MessageRepository(ABC):
     @abstractmethod
     def list_recent(self, session_id: int, limit: int, before_id: int | None = None) -> list[Message]:
         """按 id 升序返回 before_id 之前最近的 limit 条。"""
+        ...
+
+    @abstractmethod
+    def first_text(self, session_id: int) -> Message | None:
+        """会话里最早的一条非空文本，用作历史对话标题。"""
         ...
 
     @abstractmethod

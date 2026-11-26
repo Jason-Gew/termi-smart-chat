@@ -1,8 +1,8 @@
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from termi_smart_chat.config.llm_config import BotConfig
 from termi_smart_chat.model.message import Message
@@ -24,9 +24,22 @@ class AIIncomplete(Exception):
 class ChatTurn(BaseModel):
     role: Literal["system", "user", "assistant"]
     content: str
+    message_id: int | None = Field(default=None, exclude=True)
+
+
+class AIChatRequest(BaseModel):
+    turns: list[ChatTurn]
+    session_id: int
+    reply_message_id: int
+    deadline: float | None = None
+    progress: Callable[[str], None] | None = Field(default=None, exclude=True)
 
 
 class AIProvider(ABC):
+
+    async def stream_request(self, request: AIChatRequest) -> AsyncIterator[str]:
+        async for text in self.stream_chat(request.turns):
+            yield text
 
     @abstractmethod
     def stream_chat(self, turns: list[ChatTurn]) -> AsyncIterator[str]:
@@ -50,6 +63,24 @@ class BotService(ABC):
     @abstractmethod
     def open_private(self, bot_name: str) -> Session:
         ...
+
+    @abstractmethod
+    def new_private(self, bot_name: str) -> Session: ...
+
+    @abstractmethod
+    def private_sessions(self, bot_name: str) -> list[Session]: ...
+
+    @abstractmethod
+    def rename_private(self, session_id: int, name: str) -> None: ...
+
+    @abstractmethod
+    async def delete_private(self, session_id: int) -> None: ...
+
+    @abstractmethod
+    def reasoning_effort(self, session_id: int) -> str | None: ...
+
+    @abstractmethod
+    def set_reasoning_effort(self, session_id: int, effort: str | None) -> None: ...
 
     @abstractmethod
     def chat(self, session_id: int, content: str) -> AsyncIterator[str]:

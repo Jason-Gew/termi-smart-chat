@@ -10,6 +10,7 @@ from termi_smart_chat.model.exception import DomainError
 from termi_smart_chat.model.user_meta import IdentityKeys, User
 from termi_smart_chat.repository.base import FileTransferRepository, MessageRepository, SessionRepository, \
     UserRepository
+from termi_smart_chat.repository.ai_repository import AIContextRepository, ToolCallRepository
 from termi_smart_chat.service.base import AuthService, BrokerManager, ChatService, ContactService, CryptoService, \
     EventSink, FileService, GroupService, KeyStore, PresenceService, ReceiveJournal
 from termi_smart_chat.util.id_generator import Snowflake
@@ -29,6 +30,8 @@ class AppContext:
     transfers: FileTransferRepository
     keystore: KeyStore
     auth: AuthService
+    ai_contexts: AIContextRepository | None = None
+    ai_calls: ToolCallRepository | None = None
 
 
 @dataclass
@@ -50,6 +53,8 @@ class Services:
     tasks: list[asyncio.Task] = field(default_factory=list)
 
     async def start(self) -> None:
+        if self.ctx.ai_contexts:
+            self.ctx.ai_contexts.recover()
         self.ctx.messages.mark_interrupted()
         self.ctx.transfers.fail_unfinished()
         for cfg in self.ctx.config.enabled_brokers():

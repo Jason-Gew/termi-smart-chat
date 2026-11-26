@@ -48,7 +48,7 @@ def setup_logging() -> int:
     formatter: str = (
         "<green>{time:YYYY-MM-DDTHH:mm:ss.SSS[Z]!UTC}</green> | "
         "<level>{level: <8}</level> | {extra[message_uid]} | "
-        "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> : "
+        "<cyan>{name}</cyan>#<cyan>{function}</cyan>:<cyan>{line}</cyan> : "
         "<level>{message}</level>"
     )
     console_sink_id = logger.add(

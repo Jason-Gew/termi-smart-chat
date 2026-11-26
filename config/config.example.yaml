@@ -78,27 +78,65 @@ ai:
   context_messages: 20         # 携带的最近消息条数，最大 100
   timeout_seconds: 120         # 单次请求的总超时
   # Bot 以 name（Model Name）显示，name 必须唯一
-  # type 目前只支持 openai_chat（通过 openai SDK 调用 OpenAI 兼容的 Chat Completions，stream=true）
+  # type: openai_chat / openai_responses；均通过 OpenAI SDK 流式调用
   # api_key 和 base_url 必填，程序不会从环境变量读取
+  # 可选 reasoning_effort: null 表示服务商默认；有效档位按模型校验，见 doc/web-search.md
+  # 界面“推理强度”仅覆盖当前会话，重启后恢复这里的配置
   bots:
     - name: GPT 6.1 Sol
-      type: openai_chat
+      type: openai_responses
+      compatibility: openai
+      web_search: false
       base_url: https://api.openai.com/v1
-      model: "<服务商实际模型 ID>"
+      model: gpt-6.1-sol
       api_key: "<openai-api-key>"
       system_prompt: null
 
     - name: DeepSeek V4 Pro
       type: openai_chat
+      compatibility: deepseek
+      reasoning_effort: null  # none / low / high / max；null 默认 high
+      web_search: false
       base_url: https://api.deepseek.com
-      model: "<服务商实际模型 ID>"
+      model: deepseek-v4-pro
       api_key: "<deepseek-api-key>"
       system_prompt: null
 
-tavily:
-  apikey: "Tavily API Key"
-  search_depth: "advanced"
-  max_result: 5
-  include_images: false
-  include_favicon: false
+    - name: DeepSeek Flash
+      type: openai_chat
+      compatibility: deepseek
+      web_search: false
+      base_url: https://api.deepseek.com
+      model: deepseek-flash  # 旧 deepseek-v4-flash ID 已由官方路由至 V4.1 Flash
+      api_key: "<deepseek-api-key>"
+
+    - name: GLM 5.3
+      type: openai_chat
+      compatibility: glm
+      reasoning_effort: null  # low / high / max；GLM-5.3 不支持关闭思考，默认 max
+      web_search: false
+      base_url: https://open.bigmodel.cn/api/paas/v4/
+      model: glm-5.3
+      api_key: "<glm-api-key>"
+
+    - name: Qwen4 Max
+      type: openai_chat
+      compatibility: qwen
+      reasoning_effort: null  # none / low / high / xhigh；null 默认 high
+      web_search: false
+      # 按实际业务空间与地域替换；旧 dashscope 域名也可配置
+      base_url: https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+      model: qwen4-max
+      api_key: "<qwen-api-key>"
+
+web_search:
+  enabled: false             # 此开关和 Bot 的 web_search 都开启时才提供搜索工具
+  provider: tavily
+  timeout_seconds: 20         # 1–3600，修改后重启生效；Tavily SDK 上限 120 秒
+  max_tool_rounds: 3  # 每次回答最多 3 轮工具调用，之后进入最终回答
+  max_search_calls: 5  # 每次回答最多 5 次调用尝试，一轮可有多次
+  tavily:
+    api_key: "<tavily-api-key>"
+    search_depth: advanced
+    max_results: 5
 

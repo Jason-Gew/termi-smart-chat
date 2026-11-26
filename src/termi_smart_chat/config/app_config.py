@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict, YamlConfigSettingsSource
 
 from termi_smart_chat.config.llm_config import AIConfig
+from termi_smart_chat.config.ai_tool_config import WebSearchConfig
 from termi_smart_chat.config.mqtt_config import BrokerConfig
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -92,6 +93,7 @@ class AppConfig(BaseSettings):
     presence: PresenceConfig = PresenceConfig()
     brokers: list[BrokerConfig]
     ai: AIConfig = AIConfig()
+    web_search: WebSearchConfig = WebSearchConfig()
 
     @classmethod
     def settings_customise_sources(

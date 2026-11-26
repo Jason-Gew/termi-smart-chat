@@ -8,7 +8,7 @@ from pathlib import Path
 
 from rich.text import Text
 
-from textual import on
+from textual import events, on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -100,13 +100,14 @@ class FormDialog(Dialog[dict[str, str]]):
 
 class SelectDialog(Dialog[str]):
 
-    def __init__(self, title: str, options: list[tuple[str, str]]) -> None:
+    def __init__(self, title: str, options: list[tuple[str, str]], *, wide: bool = False) -> None:
         super().__init__()
         self._title = title
         self._options = options
+        self._wide = wide
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="dialog"):
+        with Vertical(classes="dialog -wide" if self._wide else "dialog"):
             yield Label(self._title, classes="dialog-title", markup=False)
             yield OptionList(*(Option(Text(label), id=value) for label, value in self._options), id="select-options")
             yield _buttons(Button(t("dialog.cancel"), id="cancel"))
@@ -118,6 +119,73 @@ class SelectDialog(Dialog[str]):
     @on(Button.Pressed, "#cancel")
     def _cancel(self) -> None:
         self.dismiss(None)
+
+
+class AIHistoryList(OptionList):
+    """Keep selection separate from activation, only for conversation history."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._clicked_option: int | None = None
+
+    async def _on_click(self, event: events.Click) -> None:
+        event.stop()
+        event.prevent_default()
+        if event.button != 1:
+            return
+        index = event.style.meta.get("option")
+        if index is None or self.get_option_at_index(index).disabled:
+            self._clicked_option = None
+            return
+        previous = self._clicked_option
+        self._clicked_option = index
+        self.highlighted = index
+        self.focus()
+        if event.chain == 2 and previous == index:
+            self.action_select()
+
+
+class AIHistoryDialog(SelectDialog):
+    """Enter opens the selected conversation; buttons manage the highlighted row."""
+
+    BINDINGS = [Binding("delete", "delete_selected", show=False)]
+
+    def __init__(self, *args, selected_index: int = 0, scroll_y: float = 0, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.selected_index = selected_index
+        self.saved_scroll_y = scroll_y
+
+    def on_mount(self) -> None:
+        options = self.query_one(AIHistoryList)
+        options.highlighted = min(self.selected_index, len(self._options) - 1) if self._options else None
+        options.focus()
+        self.call_after_refresh(options.scroll_to, y=self.saved_scroll_y, animate=False, force=True)
+
+    def action_delete_selected(self) -> None:
+        self._manage_selected("history-delete")
+
+    def _manage_selected(self, action: str) -> None:
+        options = self.query_one(AIHistoryList)
+        if options.highlighted is not None:
+            self.selected_index = options.highlighted
+            self.saved_scroll_y = options.scroll_y
+            selected = options.get_option_at_index(options.highlighted).id
+            self.dismiss(f"{action}:{selected}")
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog -wide"):
+            yield Label(self._title, classes="dialog-title", markup=False)
+            yield AIHistoryList(*(Option(Text(label), id=value) for label, value in self._options), id="select-options")
+            yield Label(t("ai.history_hint"), classes="dialog-hint", markup=False)
+            yield _buttons(Button(t("ai.rename"), id="history-rename", disabled=not self._options),
+                           Button(t("ai.delete"), id="history-delete", variant="error", disabled=not self._options),
+                           Button(t("dialog.close"), id="cancel"))
+
+    @on(Button.Pressed, "#history-rename")
+    @on(Button.Pressed, "#history-delete")
+    def _manage(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._manage_selected(event.button.id or "")
 
 
 def _open_path(path: Path) -> None:
@@ -278,6 +346,7 @@ class PskDialog(Dialog[tuple[str, bytes | None]]):
                        Button(t("dialog.psk_copy"), id="copy"),
                        Button(t("dialog.ok"), id="ok", variant="primary")]
             if self._enabled:
+                buttons.append(Button(t("dialog.psk_view"), id="view-psk"))
                 buttons.append(Button(t("dialog.psk_disable"), id="disable", classes="-danger"))
             buttons.append(Button(t("dialog.cancel"), id="cancel"))
             yield _buttons(*buttons)
@@ -317,10 +386,39 @@ class PskDialog(Dialog[tuple[str, bytes | None]]):
                 self.app.notify(t("dialog.psk_copied"))
             case "ok":
                 self._confirm()
+            case "view-psk":
+                self.dismiss(("view", None))
             case "disable":
                 self.dismiss(("disable", None))
             case _:
                 self.dismiss(None)
+
+
+class RevealedPskDialog(Dialog[None]):
+    def __init__(self, psk: bytes) -> None:
+        super().__init__()
+        self._value = psk.hex()
+        self._area = TextArea(self._value, read_only=True, show_line_numbers=False, id="revealed-psk")
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog -wide"):
+            yield Label(t("dialog.psk_view"), classes="dialog-title", markup=False)
+            yield self._area
+            yield _buttons(Button(t("dialog.psk_copy"), id="copy-psk"),
+                           Button(t("dialog.close"), id="close-psk"))
+
+    @on(Button.Pressed)
+    def _pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        if event.button.id == "copy-psk":
+            self.app.copy_to_clipboard(self._value)
+            self.app.notify(t("dialog.psk_copied"))
+        else:
+            self.dismiss(None)
+
+    def on_unmount(self) -> None:
+        self._value = ""
+        self._area.load_text("")
 
 
 class BrokerPanel(Dialog[None]):

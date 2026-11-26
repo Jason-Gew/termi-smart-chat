@@ -92,6 +92,7 @@ async def test_private_ai_chat(tmp_path):
         messages = svc.chat.list_messages(session.id)
         assert [m.status for m in messages] == [MessageStatus.SENT, MessageStatus.RECEIVED]
         assert messages[1].content == "".join(deltas)
+        assert messages[1].content.endswith("\n")
         streamed = [e for e in svc.sink.events if isinstance(e, MessageChanged) and e.message.id == messages[1].id]
         assert streamed[0].message.status == MessageStatus.STREAMING
         assert streamed[-1].message.content == "".join(deltas)
@@ -132,6 +133,78 @@ def bot_replies(svc, session_id: int, bot_name: str) -> list:
         if sender is not None and sender.type == UserType.BOT and sender.name == bot_name:
             result.append(m)
     return result
+
+
+async def test_new_ai_conversation_has_independent_context(tmp_path):
+    with FakeLLM() as llm:
+        svc = make_services(tmp_path, llm.base_url, {"Fake Bot": "fake"})
+        try:
+            first = svc.bots.open_private("Fake Bot")
+            [part async for part in svc.bots.chat(first.id, "old question")]
+            second = svc.bots.new_private("Fake Bot")
+            assert second.id != first.id and second.uuid != first.uuid
+            assert svc.chat.list_messages(second.id) == []
+            assert svc.bots.open_private("Fake Bot").id == second.id
+            assert [s.id for s in svc.bots.private_sessions("Fake Bot")] == [second.id, first.id]
+            [part async for part in svc.bots.chat(second.id, "new question")]
+            assert [m["content"] for m in llm.requests[-1]["messages"]] == ["Be brief.", "new question"]
+            assert len(svc.chat.list_messages(first.id)) == 2
+            # Sessions are durable, and reopening the service finds both conversations.
+            from termi_smart_chat.ai.bot_service import LocalBotService
+            restored = LocalBotService(svc.me, svc.ctx.config, svc.ctx.users, svc.ctx.sessions,
+                svc.ctx.messages, svc.chat, svc.groups, svc.sink, svc.ctx.ids)
+            assert [s.id for s in restored.private_sessions("Fake Bot")] == [second.id, first.id]
+            await restored.close()
+        finally:
+            await svc.bots.close()
+            await svc.journal.close()
+
+
+async def test_session_reasoning_does_not_leak_to_other_chats(tmp_path):
+    with FakeLLM() as llm:
+        svc = make_services(tmp_path, llm.base_url, {"Fake Bot": "fake"})
+        cfg = svc.ctx.config.ai.bots[0]
+        cfg.model, cfg.compatibility = "deepseek-flash", "deepseek"
+        try:
+            first = svc.bots.new_private("Fake Bot")
+            second = svc.bots.new_private("Fake Bot")
+            svc.bots.set_reasoning_effort(first.id, "low")
+            assert svc.bots.reasoning_effort(first.id) == "low"
+            assert svc.bots.reasoning_effort(second.id) is None
+            [part async for part in svc.bots.chat(first.id, "question")]
+            assert llm.requests[-1]["reasoning_effort"] == "low"
+            [part async for part in svc.bots.chat(second.id, "another question")]
+            assert "reasoning_effort" not in llm.requests[-1]
+            svc.bots.set_reasoning_effort(first.id, None)
+            assert svc.bots.reasoning_effort(first.id) is None
+            with pytest.raises(DomainError):
+                svc.bots.set_reasoning_effort(first.id, "medium")
+        finally:
+            await svc.bots.close()
+            await svc.journal.close()
+
+
+async def test_cancel_before_generation_starts_releases_chat_consumer(tmp_path, monkeypatch):
+    from termi_smart_chat.model.events import SessionChanged
+
+    svc = make_services(tmp_path, "http://127.0.0.1:9/v1", {"Fake Bot": "fake"})
+    session = svc.bots.open_private("Fake Bot")
+    emit = svc.sink.emit
+
+    def cancel_on_start(event):
+        emit(event)
+        if isinstance(event, SessionChanged) and svc.bots.is_generating(session.id):
+            svc.bots._private[session.id].cancel()
+
+    monkeypatch.setattr(svc.sink, "emit", cancel_on_start)
+    try:
+        async with asyncio.timeout(1):
+            assert [part async for part in svc.bots.chat(session.id, "Cancel immediately")] == []
+        assert not svc.bots.is_generating(session.id)
+        assert svc.chat.list_messages(session.id)[-1].status == MessageStatus.INCOMPLETE
+    finally:
+        await svc.bots.close()
+        await svc.journal.close()
 
 
 @pytest.mark.network

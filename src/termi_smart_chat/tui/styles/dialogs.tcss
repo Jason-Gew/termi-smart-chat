@@ -111,3 +111,16 @@ ModalScreen {
     margin: 0 1 0 0;
     border: none;
 }
+
+/* Keep history management visible even when the list has many conversations. */
+AIHistoryDialog .dialog { height: 32; max-height: 90%; }
+AIHistoryDialog #select-options { height: 1fr; min-height: 1; max-height: 100%; }
+AIHistoryDialog .dialog-buttons { height: 3; }
+
+#revealed-psk { height: 4; }
+
+PskDialog .dialog-buttons Button {
+    width: auto;
+    min-width: 1;
+    padding: 0 1;
+}

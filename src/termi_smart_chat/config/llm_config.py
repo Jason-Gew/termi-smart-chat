@@ -1,10 +1,15 @@
 from enum import StrEnum
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+
+
+from termi_smart_chat.ai.reasoning import ReasoningEffort
 
 
 class BotType(StrEnum):
     OPENAI_CHAT = "openai_chat"
+    OPENAI_RESPONSES = "openai_responses"
 
 
 class BotConfig(BaseModel):
@@ -16,6 +21,16 @@ class BotConfig(BaseModel):
     model: str = Field(min_length=1)
     api_key: SecretStr
     system_prompt: str | None = None
+    compatibility: Literal["generic", "openai", "deepseek", "glm", "qwen"] = "generic"
+    web_search: bool = False
+    reasoning_effort: ReasoningEffort | None = None
+
+    @model_validator(mode="after")
+    def _supported_reasoning(self):
+        from termi_smart_chat.ai.reasoning import reasoning_options
+        if self.reasoning_effort is not None and self.reasoning_effort not in reasoning_options(self.model, self.compatibility):
+            raise ValueError("reasoning_effort is not supported for this model and compatibility profile")
+        return self
 
     @field_validator("api_key")
     @classmethod

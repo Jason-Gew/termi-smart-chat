@@ -1,10 +1,13 @@
 import argparse
 import sys
+from functools import partial
 from pathlib import Path
 
 from loguru import logger
 
 from termi_smart_chat.ai.bot_service import LocalBotService
+from termi_smart_chat.ai.openai_chat import create_provider
+from termi_smart_chat.repository.ai_repository import SqliteAIRepository
 from termi_smart_chat.config.app_config import PROJECT_ROOT, get_app_paths, load_app_config
 from termi_smart_chat.model.constant import BANNER
 from termi_smart_chat.model.user_meta import User
@@ -37,10 +40,13 @@ def build_context(root: Path) -> AppContext:
     users = SqliteUserRepository(engine)
     keystore = FileKeyStore(paths.key_dir)
     ids = Snowflake(0)
+    ai_repository = SqliteAIRepository(engine, ids)
+
     return AppContext(
         config=config, paths=paths, ids=ids, users=users, sessions=SqliteSessionRepository(engine),
         messages=SqliteMessageRepository(engine), transfers=SqliteFileTransferRepository(engine),
         keystore=keystore, auth=LocalAuthService(users, keystore, ids),
+        ai_contexts=ai_repository, ai_calls=ai_repository,
     )
 
 
@@ -63,7 +69,10 @@ def build_services(ctx: AppContext, me: User, sink: EventSink) -> Services:
                             broker, messenger, chat, sink, ctx.ids)
     for handler in (contacts, groups, files):
         chat.add_handler(handler)
-    bots = LocalBotService(me, config, ctx.users, ctx.sessions, ctx.messages, chat, groups, sink, ctx.ids)
+    provider_factory = partial(create_provider, search_config=config.web_search,
+                               contexts=ctx.ai_contexts, calls=ctx.ai_calls)
+    bots = LocalBotService(me, config, ctx.users, ctx.sessions, ctx.messages, chat, groups, sink, ctx.ids,
+                          provider_factory=provider_factory)
     return Services(ctx=ctx, me=me, identity=identity, sink=sink, broker=broker, journal=journal, crypto=crypto,
                     presence=presence, chat=chat, contacts=contacts, groups=groups, files=files, bots=bots)
 
@@ -83,6 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     console_sink = setup_logging()
     from termi_smart_chat.tui.ui_logging import UiLogBuffer
     secrets = [bot.api_key.get_secret_value() for bot in ctx.config.ai.bots]
+    secrets.append(ctx.config.web_search.tavily.api_key.get_secret_value())
     for broker in ctx.config.brokers:
         password = broker.password
         if password is not None:

@@ -50,6 +50,7 @@ list:
   search_groups: Search groups...
 
 chat:
+  group_counts: "{humans} people, {bots} AI Bots"
   placeholder: Type a message (Enter send, Shift+Enter / Ctrl+J newline)
   need_key: Set a key before you can send
   send: Send
@@ -71,6 +72,9 @@ chat:
   notice: Notice
 
 info:
+  reasoning: "Reasoning effort: {effort}"
+  collapse: "Collapse Info"
+  expand: "Expand Info"
   group_info: Group Info
   contact_info: Contact
   bot_info: AI Bot
@@ -131,6 +135,9 @@ presence:
   days_ago: "{n} d ago"
 
 dialog:
+  psk_view: "View saved key"
+  psk_verify: "Verify password to view key"
+  login_password: "Login password"
   ok: OK
   cancel: Cancel
   close: Close
@@ -297,6 +304,24 @@ error:
   ai_interrupted: connection interrupted
 
 ai:
+  history_hint: "Double-click / Enter to open · Del to delete"
+  rename: "Rename"
+  delete: "Delete"
+  title: "Conversation title"
+  invalid_title: "Conversation title cannot be empty"
+  delete_confirm: "Delete conversation \"{name}\" and all its messages and search history? This cannot be undone."
+  new_chat: "New chat"
+  history: "History"
+  reasoning: "Reasoning"
+  reasoning_title: "Reasoning for this chat (resets to config on restart)"
+  stop: "Stop"
+  default: "Configured default"
+  context_hint: "Chat {session} · Up to {count} history messages"
+  empty_context: "New chat (no history)"
+  unsupported_reasoning: "This model does not support the selected reasoning effort"
+  phase_thinking: "Waiting for model / thinking…"
+  phase_searching: "Searching the web…"
+  phase_answering: "Writing answer…"
   group_prompt: "You are in the group chat \"{group}\", answering as {bot}."
   truncated: "(Content too long, truncated)"
   incomplete: "(Answer incomplete)"

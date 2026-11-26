@@ -1,39 +1,47 @@
-# This workflow will install Python dependencies, run tests and lint with a single version of Python
-# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-python
+# Offline tests via uv. Network tests (public EMQX broker) are excluded.
+# uv.lock is not committed, so this does not use --frozen.
+# Local installs use the Aliyun index in pyproject.toml; GitHub runners use PyPI.
 
 name: Python 3.14 
 
 on:
   push:
-    branches: [ "main" ]
+    branches: ["main"]
   pull_request:
-    branches: [ "main" ]
+    branches: ["main"]
 
 permissions:
   contents: read
+  actions: write
 
 jobs:
-  build:
-
+  test:
+    name: uv
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
-    - uses: actions/checkout@v4
-    - name: Set up Python 3.14
-      uses: actions/setup-python@v3
-      with:
-        python-version: "3.14"
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install flake8 pytest
-        if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-    - name: Lint with flake8
-      run: |
-        # stop the build if there are Python syntax errors or undefined names
-        flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
-        # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
-        flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
-    - name: Test with pytest
-      run: |
-        pytest
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.14"
+          enable-cache: true
+          cache-python: true
+
+      - name: Install dependencies
+        run: uv sync --all-groups --default-index https://pypi.org/simple
+
+      - name: Run unit tests
+        id: pytest
+        run: uv run pytest -m "not network" -q --tb=line
+
+      - name: Result
+        if: always() && steps.pytest.outcome != 'skipped'
+        run: |
+          if [ "${{ steps.pytest.outcome }}" = "success" ]; then
+            echo "PASS" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "FAIL" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi

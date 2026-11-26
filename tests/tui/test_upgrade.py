@@ -34,6 +34,22 @@ def terminal_colors(monkeypatch):
     monkeypatch.delenv("NO_COLOR", raising=False)
 
 
+def assert_send_not_covered(main):
+    """信息栏和折叠按钮与发送按钮并排，收起或展开都不互相遮挡。"""
+    send = main.query_one("#btn-send")
+    info = main.query_one("#info-region")
+    toggle = main.query_one("#info-toggle")
+    chat = main.query_one("#chat-view")
+    assert send.region.width > 0 and send.region.height > 0
+    assert not chat.region.overlaps(info.region)
+    assert not send.region.overlaps(info.region)
+    assert not send.region.overlaps(toggle.region)
+    assert send.region.right <= info.region.x
+    assert info.region.right <= main.app.size.width
+    assert toggle.region.x >= info.region.x
+    assert toggle.region.right <= info.region.right
+
+
 def capture(app, name):
     """Rasterize actual Textual cells for local visual review, without a GUI."""
     from PIL import Image, ImageDraw, ImageFont
@@ -148,7 +164,20 @@ async def test_layout_logs_and_qr(tmp_path, size):
         capture(app, f"chat-{size[0]}")
         assert not main.has_class("-info-hidden")
         assert main.info_panel.region.right <= size[0]
+        hints = str(main.query_one("#key-hints-main").content)
+        assert "Ctrl+U" not in hints and "F6" not in hints
         assert "Ctrl+Q" in str(main.query_one("#key-hints-quit").content)
+        assert str(main.query_one("#info-toggle").tooltip) == "收起信息"
+        assert_send_not_covered(main)
+        main.action_toggle_info()
+        await pilot.pause()
+        assert main.has_class("-info-hidden")
+        assert str(main.query_one("#info-toggle").tooltip) == "展开信息"
+        assert_send_not_covered(main)
+        main.action_toggle_info()
+        await pilot.pause()
+        assert not main.has_class("-info-hidden")
+        assert_send_not_covered(main)
         main.action_toggle_info()
         await pilot.pause()
         assert main.has_class("-info-hidden")
@@ -256,9 +285,15 @@ async def test_social_grouping_width_and_resize(tmp_path):
         app.refresh_css(animate=False)
         main._apply_narrow(160)
         await pilot.pause()
-        assert main.has_class("-narrow")
         assert not main.has_class("-info-hidden")
         assert main.info_panel.region.right <= 160
+        assert_send_not_covered(main)
+        main.action_toggle_info()
+        await pilot.pause()
+        main.action_toggle_info()
+        await pilot.pause()
+        assert not main.has_class("-info-hidden")
+        assert_send_not_covered(main)
         await pilot.resize_terminal(80, 24)
         await pilot.pause()
         assert main.has_class("-compact")

@@ -18,9 +18,9 @@ dependencies = [
     "pydantic-settings>=2.16.3",
     "textual>=8.2.8",
     "cryptography>=50.0.2",
-    "openai>=3.57.0",
+    "openai>=3.59.0",
     "qrcode>=8.2",
-    "zxing-cpp>=3.1.1",
+    "zxing-cpp>=3.2.0",
     "pillow>=13.0.0",
     "tavily-python>=0.8.5",
 ]

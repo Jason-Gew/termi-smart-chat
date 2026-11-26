@@ -19,3 +19,5 @@ def test_unknown_top_level_section_is_ignored(tmp_path):
     config = load_app_config(tmp_path)
     assert config.brokers[0].name == "local"
     assert "tavily" not in config.model_dump()
+    assert not config.web_search.enabled
+    assert config.web_search.tavily.api_key.get_secret_value() == ""

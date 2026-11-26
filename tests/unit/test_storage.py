@@ -32,8 +32,13 @@ def test_tables_match_ddl(tmp_path):
     engine = create_sqlite_engine(tmp_path / "chat.db")
     expected = _ddl_columns((ROOT / "doc" / "tables.sql").read_text(encoding="utf-8"))
     conn = sqlite3.connect(tmp_path / "chat.db")
-    actual = {t: [r[1] for r in conn.execute(f"PRAGMA table_info({t})")] for t in expected}
+    from termi_smart_chat.repository.journal_tables import create_journal_engine
+    journal = create_journal_engine(tmp_path / "journal.db")
+    journal_conn = sqlite3.connect(tmp_path / "journal.db")
+    actual = {t: [r[1] for r in (journal_conn if t == "receive_journal" else conn).execute(f"PRAGMA table_info({t})")] for t in expected}
     assert actual == expected
+    journal_conn.close()
+    journal.dispose()
     engine.dispose()
 
 

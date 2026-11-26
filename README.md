@@ -56,6 +56,23 @@ uv run pytest                    # 含公共 Broker broker.emqx.io:8883 的联�
 
 AI 相关测试使用本地模拟的 OpenAI 兼容 SSE 服务，不需要真实的 API Key。
 
+## AI 联网搜索
+
+在 `config/config.yaml` 中设置 `web_search.enabled: true`、`web_search.tavily.api_key`，并为需要搜索的 Bot
+设置 `web_search: true`。模型通过自定义 Function Calling 自主搜索；私聊、已授权群聊均可使用，回答通过 Markdown 链接引用来源。
+
+`web_search.timeout_seconds` 默认 20 秒，修改配置后重启生效。实际单次搜索时限取配置值、回答剩余时间、
+搜索客户端上限的最小值；当前 Tavily SDK 上限为 120 秒。整次回答仍受 `ai.timeout_seconds` 限制。
+默认最多 3 轮工具调用、5 次搜索；达到限制后模型依据已有结果收尾。
+
+`type: openai_chat` 使用 Chat Completions，`type: openai_responses` 使用 Responses；
+`compatibility` 可选 `generic/openai/deepseek/glm/qwen`。完整示例见 `config/config.example.yaml`。
+模型 ID 和入口由用户配置，示例占位密钥必须替换。
+
+聊天正文、协议上下文、工具调用和搜索详情分别保存；`ai_function_call`、`ai_web_search` 为独立表，
+状态由应用定义，数据库不限制枚举。详情见 [搜索开发说明](doc/web-search.md) 和 [DDL](doc/tables.sql)。
+搜索查询会发送至 Tavily；协议思考内容保存在现有本地明文数据库中，不显示在聊天正文，也不会随群消息发布。
+
 ## 已知限制
 
 - 使用静态密钥，没有前向保密：一旦长期私钥泄露，历史流量都可以被解密。

@@ -50,6 +50,7 @@ list:
   search_groups: 搜索群聊…
 
 chat:
+  group_counts: "{humans} 人，{bots} AI Bot"
   placeholder: 输入消息（Enter 发送，Shift+Enter / Ctrl+J 换行）
   need_key: 请先设置密钥后才能发送
   send: 发送
@@ -71,6 +72,9 @@ chat:
   notice: 公告
 
 info:
+  reasoning: "推理强度：{effort}"
+  collapse: "收起信息"
+  expand: "展开信息"
   group_info: 群信息
   contact_info: 联系人
   bot_info: AI Bot
@@ -131,6 +135,9 @@ presence:
   days_ago: "{n} 天前"
 
 dialog:
+  psk_view: "查看密钥"
+  psk_verify: "验证密码后查看"
+  login_password: "登录密码"
   ok: 确定
   cancel: 取消
   close: 关闭
@@ -293,6 +300,24 @@ error:
   ai_interrupted: 连接中断
 
 ai:
+  history_hint: "双击 / Enter 打开 · Del 删除"
+  rename: "重命名"
+  delete: "删除"
+  title: "对话名称"
+  invalid_title: "对话名称不能为空"
+  delete_confirm: "删除对话“{name}”及其全部消息和搜索记录？此操作无法撤销。"
+  new_chat: "新对话"
+  history: "历史对话"
+  reasoning: "推理强度"
+  reasoning_title: "当前会话推理强度（重启后恢复配置）"
+  stop: "停止"
+  default: "配置默认值"
+  context_hint: "会话 {session} · 最多携带 {count} 条历史"
+  empty_context: "新对话（无历史上下文）"
+  unsupported_reasoning: "此模型不支持所选推理强度"
+  phase_thinking: "正在等待模型／思考中…"
+  phase_searching: "正在搜索网页…"
+  phase_answering: "正在生成回答…"
   group_prompt: "你正在群聊「{group}」中，以 {bot} 的身份回答。"
   truncated: "（内容过长，已截断）"
   incomplete: "（回答未完成）"

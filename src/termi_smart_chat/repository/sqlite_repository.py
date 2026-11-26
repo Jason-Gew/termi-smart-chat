@@ -1,7 +1,10 @@
 from pathlib import Path
+from collections.abc import Callable
 
-from sqlalchemy import Engine, Table, create_engine, delete, event, func, insert, select, text, update
+from sqlalchemy import Engine, Table, create_engine, delete, event, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.engine import RowMapping
+from sqlalchemy.sql import Select
 
 from termi_smart_chat.model.file_transfer import FileTransfer, TransferStatus
 from termi_smart_chat.model.message import Message, MessageStatus, MessageType
@@ -33,27 +36,23 @@ def create_sqlite_engine(db_file: Path | None) -> Engine:
         cur.close()
 
     t.metadata.create_all(engine)
-    _ensure_received_bits(engine)
-    _ensure_password_hint(engine)
+    # Older databases also made AI peers unique. Replace only that index;
+    # session/message rows and their foreign keys remain intact.
+    with engine.begin() as conn:
+        index_sql = conn.exec_driver_sql(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_session_peer'"
+        ).scalar()
+        if index_sql and "type != 'ai'" not in index_sql:
+            # SQLite legacy transaction mode does not begin on DDL automatically.
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            index = next(i for i in t.session.indexes if i.name == "uq_session_peer")
+            index.drop(conn)
+            index.create(conn)
+    with engine.begin() as conn:
+        columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(session)")}
+        if "remark" not in columns:
+            conn.exec_driver_sql("ALTER TABLE session ADD COLUMN remark TEXT")
     return engine
-
-
-def _ensure_received_bits(engine: Engine) -> None:
-    """旧库的 file_transfer 没有 received_bits。create_all 不会给已有表加列。"""
-    with engine.begin() as conn:
-        rows = conn.execute(text("PRAGMA table_info(file_transfer)")).all()
-        if not rows or any(row[1] == "received_bits" for row in rows):
-            return
-        conn.execute(text("ALTER TABLE file_transfer ADD COLUMN received_bits BLOB NOT NULL DEFAULT X''"))
-
-
-def _ensure_password_hint(engine: Engine) -> None:
-    """旧库的 app_user 没有 password_hint。create_all 不会给已有表加列。"""
-    with engine.begin() as conn:
-        rows = conn.execute(text("PRAGMA table_info(app_user)")).all()
-        if not rows or any(row[1] == "password_hint" for row in rows):
-            return
-        conn.execute(text("ALTER TABLE app_user ADD COLUMN password_hint TEXT"))
 
 
 def _upsert(engine: Engine, table: Table, row: dict) -> None:
@@ -65,24 +64,26 @@ def _upsert(engine: Engine, table: Table, row: dict) -> None:
             conn.execute(insert(table).values(**row))
 
 
+def _select_one[T](engine: Engine, stmt: Select, mapper: Callable[[RowMapping], T]) -> T | None:
+    with engine.connect() as conn:
+        row = conn.execute(stmt).mappings().first()
+    return mapper(row) if row is not None else None
+
+
 class SqliteUserRepository(UserRepository):
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def _one(self, stmt) -> User | None:
-        with self._engine.connect() as conn:
-            row = conn.execute(stmt).mappings().first()
-        return User.model_validate(dict(row)) if row else None
-
     def get_local(self) -> User | None:
-        return self._one(select(t.app_user).where(t.app_user.c.type == UserType.LOCAL))
+        return _select_one(self._engine, select(t.app_user).where(t.app_user.c.type == UserType.LOCAL),
+                           User.model_validate)
 
     def get(self, user_id: int) -> User | None:
-        return self._one(select(t.app_user).where(t.app_user.c.id == user_id))
+        return _select_one(self._engine, select(t.app_user).where(t.app_user.c.id == user_id), User.model_validate)
 
     def get_by_uuid(self, uuid: str) -> User | None:
-        return self._one(select(t.app_user).where(t.app_user.c.uuid == uuid))
+        return _select_one(self._engine, select(t.app_user).where(t.app_user.c.uuid == uuid), User.model_validate)
 
     def list_by_type(self, user_type: UserType) -> list[User]:
         stmt = select(t.app_user).where(t.app_user.c.type == user_type).order_by(t.app_user.c.name)
@@ -101,16 +102,11 @@ class SqliteSessionRepository(SessionRepository):
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def _one(self, stmt) -> Session | None:
-        with self._engine.connect() as conn:
-            row = conn.execute(stmt).mappings().first()
-        return Session.model_validate(dict(row)) if row else None
-
     def get(self, session_id: int) -> Session | None:
-        return self._one(select(t.session).where(t.session.c.id == session_id))
+        return _select_one(self._engine, select(t.session).where(t.session.c.id == session_id), Session.model_validate)
 
     def get_by_uuid(self, uuid: str) -> Session | None:
-        return self._one(select(t.session).where(t.session.c.uuid == uuid))
+        return _select_one(self._engine, select(t.session).where(t.session.c.uuid == uuid), Session.model_validate)
 
     def list_by_type(self, session_type: SessionType) -> list[Session]:
         stmt = select(t.session).where(t.session.c.type == session_type).order_by(t.session.c.id)
@@ -122,6 +118,10 @@ class SqliteSessionRepository(SessionRepository):
         session.updated_at = utc_now()
         _upsert(self._engine, t.session, session.model_dump())
         return session
+
+    def delete(self, session_id: int) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(delete(t.session).where(t.session.c.id == session_id))
 
     def list_members(self, session_id: int) -> list[SessionMember]:
         stmt = select(t.session_member).where(t.session_member.c.session_id == session_id).order_by(
@@ -169,14 +169,11 @@ class SqliteMessageRepository(MessageRepository):
         return True
 
     def get(self, message_id: int) -> Message | None:
-        with self._engine.connect() as conn:
-            row = conn.execute(select(t.session_message).where(t.session_message.c.id == message_id)).mappings().first()
-        return self._model(row) if row else None
+        return _select_one(self._engine, select(t.session_message).where(t.session_message.c.id == message_id),
+                           self._model)
 
     def get_by_uuid(self, uuid: str) -> Message | None:
-        with self._engine.connect() as conn:
-            row = conn.execute(select(t.session_message).where(t.session_message.c.uuid == uuid)).mappings().first()
-        return self._model(row) if row else None
+        return _select_one(self._engine, select(t.session_message).where(t.session_message.c.uuid == uuid), self._model)
 
     def update(self, message: Message) -> None:
         message.updated_at = utc_now()
@@ -196,6 +193,14 @@ class SqliteMessageRepository(MessageRepository):
         with self._engine.connect() as conn:
             rows = conn.execute(stmt).mappings().all()
         return [self._model(r) for r in reversed(rows)]
+
+    def first_text(self, session_id: int) -> Message | None:
+        c = t.session_message.c
+        stmt = (select(t.session_message)
+                .where(c.session_id == session_id, c.type == MessageType.TEXT, func.length(func.trim(c.content)) > 0)
+                .order_by(c.id.asc())
+                .limit(1))
+        return _select_one(self._engine, stmt, self._model)
 
     def count_unread(self, session_id: int, after_id: int | None, local_user_id: int) -> int:
         stmt = select(func.count()).select_from(t.session_message).where(
@@ -226,16 +231,12 @@ class SqliteFileTransferRepository(FileTransferRepository):
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def _one(self, stmt) -> FileTransfer | None:
-        with self._engine.connect() as conn:
-            row = conn.execute(stmt).mappings().first()
-        return _transfer(row) if row else None
-
     def get_by_uuid(self, uuid: str) -> FileTransfer | None:
-        return self._one(select(t.file_transfer).where(t.file_transfer.c.uuid == uuid))
+        return _select_one(self._engine, select(t.file_transfer).where(t.file_transfer.c.uuid == uuid), _transfer)
 
     def get_by_message(self, message_id: int) -> FileTransfer | None:
-        return self._one(select(t.file_transfer).where(t.file_transfer.c.message_id == message_id))
+        return _select_one(self._engine, select(t.file_transfer).where(t.file_transfer.c.message_id == message_id),
+                           _transfer)
 
     def list_by_session(self, session_id: int) -> list[FileTransfer]:
         stmt = (select(t.file_transfer).join(t.session_message, t.session_message.c.id == t.file_transfer.c.message_id)
@@ -285,8 +286,11 @@ class SqliteFileTransferRepository(FileTransferRepository):
             return count
 
 
-def _transfer(row) -> FileTransfer:
+def _transfer(row: RowMapping) -> FileTransfer:
     data = dict(row)
     bits = data.get("received_bits")
-    data["received_bits"] = b"" if bits is None else bytes(bits)
+    if bits is None:
+        data["received_bits"] = b""
+    elif isinstance(bits, (bytearray, memoryview)):
+        data["received_bits"] = bytes(bits)
     return FileTransfer.model_validate(data)

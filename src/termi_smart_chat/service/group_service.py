@@ -73,6 +73,18 @@ class MqttGroupService(GroupService, EnvelopeHandler):
         if session.status != SessionStatus.ACTIVE:
             raise DomainError("error.session_inactive")
 
+    def set_remark(self, session_id: int, remark: str | None) -> None:
+        session = self._require_group(session_id)
+        if session.owner_user_id != self._me.id and not any(
+                member.user_id == self._me.id for member in self._sessions.list_members(session_id)):
+            raise DomainError("error.session_not_found")
+        raw = remark or ""
+        if any(not c.isprintable() for c in raw) or len(raw.strip()) > 64:
+            raise DomainError("upgrade.remark_invalid")
+        session.remark = raw.strip() or None
+        self._sessions.save(session)
+        self._sink.emit(SessionChanged(session_id=session_id))
+
     def members(self, session_id: int) -> list[tuple[User, SessionMember]]:
         result = []
         for member in self._sessions.list_members(session_id):
