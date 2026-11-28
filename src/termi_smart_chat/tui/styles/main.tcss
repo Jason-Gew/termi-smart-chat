@@ -1,5 +1,11 @@
 /* 三栏布局、会话列表、消息、文件卡片、输入框、信息栏 */
 
+/* 向左展开，避免右栏切换按钮的提示文字跨过栏位边界或屏幕右缘。 */
+MainScreen Tooltip {
+    offset-x: -100%;
+    margin-left: -2;
+}
+
 #main-body {
     height: 1fr;
 }

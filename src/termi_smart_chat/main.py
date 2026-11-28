@@ -6,6 +6,7 @@ from pathlib import Path
 from loguru import logger
 from yaml import YAMLError
 
+from termi_smart_chat import __version__
 from termi_smart_chat.ai.bot_service import LocalBotService
 from termi_smart_chat.ai.openai_chat import create_provider
 from termi_smart_chat.repository.ai_repository import SqliteAIRepository
@@ -132,7 +133,7 @@ def _run_app(root: Path, show_log: bool) -> int:
         apply_console_font(ctx.config.app.font_size)
         from termi_smart_chat.tui.app import TermiChatApp
 
-        logger.info("{}", BANNER)
+        logger.info("{}", BANNER.format(version=__version__))
         logger.remove(console_sink)
         app = TermiChatApp(ctx, lambda me, sink: build_services(ctx, me, sink), log_buffer=log_buffer)
         app.run()

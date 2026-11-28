@@ -72,6 +72,14 @@ CREATE UNIQUE INDEX uq_session_peer
 
 
 -- 群成员（私聊、AI 会话不使用本表）
+-- 本机托管 Bot 在各群内的新对话边界，不影响群消息记录。
+CREATE TABLE group_bot_context (
+    session_id       INTEGER NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+    bot_id           INTEGER NOT NULL REFERENCES app_user(id),
+    after_message_id INTEGER NOT NULL,
+    PRIMARY KEY (session_id, bot_id)
+);
+
 CREATE TABLE session_member (
     id              INTEGER PRIMARY KEY,                    -- Snowflake
     session_id      INTEGER NOT NULL

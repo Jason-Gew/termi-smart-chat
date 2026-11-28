@@ -32,6 +32,14 @@ class UserRepository(ABC):
 class SessionRepository(ABC):
 
     @abstractmethod
+    def group_bot_context_start(self, session_id: int, bot_id: int) -> int:
+        ...
+
+    @abstractmethod
+    def reset_group_bot_context(self, session_id: int, bot_id: int, after_message_id: int) -> None:
+        ...
+
+    @abstractmethod
     def get(self, session_id: int) -> Session | None:
         ...
 

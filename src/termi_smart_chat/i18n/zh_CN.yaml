@@ -323,6 +323,8 @@ ai:
   phase_searching: "正在搜索网页…"
   phase_answering: "正在生成回答…"
   group_prompt: "你正在群聊「{group}」中，以 {bot} 的身份回答。"
+  group_reset_done: "已在当前群聊中开启新对话，后续回答不再使用此前的上下文。"
+  group_reset_denied: "只有此 Bot 拥有者可以开启新对话。"
   truncated: "（内容过长，已截断）"
   incomplete: "（回答未完成）"
 

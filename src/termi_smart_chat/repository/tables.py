@@ -100,6 +100,13 @@ session = Table(
 Index("uq_session_peer", session.c.type, session.c.peer_user_id, unique=True,
       sqlite_where=session.c.peer_user_id.isnot(None) & (session.c.type != "ai"))
 
+group_bot_context = Table(
+    "group_bot_context", metadata,
+    Column("session_id", Integer, ForeignKey("session.id", ondelete="CASCADE"), primary_key=True),
+    Column("bot_id", Integer, ForeignKey("app_user.id"), primary_key=True),
+    Column("after_message_id", Integer, nullable=False),
+)
+
 session_member = Table(
     "session_member", metadata,
     Column("id", Integer, primary_key=True, autoincrement=False),

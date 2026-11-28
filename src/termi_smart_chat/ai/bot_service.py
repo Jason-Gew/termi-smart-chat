@@ -1,4 +1,5 @@
 import asyncio
+import re
 import time
 from collections.abc import AsyncIterator, Callable
 from datetime import timedelta
@@ -26,6 +27,13 @@ from termi_smart_chat.util.topics import bot_uuid
 REFRESH_INTERVAL = 0.05
 GROUP_TRIGGER_WINDOW = timedelta(minutes=10)
 CONTEXT_STATUSES = frozenset({MessageStatus.SENT, MessageStatus.RECEIVED, MessageStatus.INCOMPLETE})
+
+
+def group_reset_target(content: str) -> str | None:
+    # Match the composer's @Name completion; retain the original slash alias
+    # so existing reset messages remain excluded from model context.
+    match = re.fullmatch(r"[@/](.+?)\s+/(?:new|new-chat|new-session)", content.strip())
+    return match[1] if match else None
 
 ProviderFactory = Callable[[BotConfig, AIConfig], AIProvider]
 
@@ -310,7 +318,7 @@ class LocalBotService(BotService):
     async def on_group_message(self, session: Session, message: Message) -> None:
         if session.type != SessionType.GROUP or session.status != SessionStatus.ACTIVE:
             return
-        if message.type != MessageType.TEXT or not message.mentions:
+        if message.type != MessageType.TEXT:
             return
         if utc_now() - message.sent_at > GROUP_TRIGGER_WINDOW:
             return
@@ -318,7 +326,10 @@ class LocalBotService(BotService):
         if sender is None or sender.type == UserType.BOT:
             return
         members = {user.id: (user, member) for user, member in self._groups.members(session.id)}
-        for mention in dict.fromkeys(message.mentions):
+        reset_target = group_reset_target(message.content)
+        mentions = ([user.uuid for user, _ in members.values() if user.name == reset_target]
+                    if reset_target is not None else message.mentions)
+        for mention in dict.fromkeys(mentions):
             bot = self._users.get_by_uuid(mention)
             if bot is None or bot.type != UserType.BOT or bot.host_user_id != self._me.id:
                 continue
@@ -327,7 +338,7 @@ class LocalBotService(BotService):
             if entry is None or entry[1].role != MemberRole.BOT or cfg is None:
                 continue
             permission = entry[1].bot_permission or BotPermission()
-            if sender.uuid not in permission.allowed_members:
+            if reset_target is None and sender.uuid not in permission.allowed_members:
                 logger.info("bot {} ignores mention from {} (not allowed)", bot.name, sender.uuid)
                 continue
             task = asyncio.create_task(self._answer_group(session, message, sender, bot, cfg, permission),
@@ -340,13 +351,20 @@ class LocalBotService(BotService):
         prompt = t("ai.group_prompt", group=session.name or "-", bot=bot.name)
         system = f"{cfg.system_prompt}\n\n{prompt}" if cfg.system_prompt else prompt
         turns = [ChatTurn(role="system", content=system)]
+        boundary = self._sessions.group_bot_context_start(session.id, bot.id)
         if permission.read_history and self._config.ai.context_messages > 0:
-            history = [m for m in self._messages.list_recent(session.id, self._config.ai.context_messages + 1)
-                       if m.id <= trigger.id][-self._config.ai.context_messages:]
+            history = self._messages.list_recent(session.id, self._config.ai.context_messages, before_id=trigger.id)
+            history.append(trigger)
         else:
             history = [trigger]
         names: dict[int, str] = {}
         for m in history:
+            if m.id <= boundary or group_reset_target(m.content) is not None:
+                continue
+            if m.reply_to_uuid and m.sender_user_id == bot.id:
+                parent = self._messages.get_by_uuid(m.reply_to_uuid)
+                if parent and (parent.id <= boundary or group_reset_target(parent.content) is not None):
+                    continue
             if m.type != MessageType.TEXT or m.status not in CONTEXT_STATUSES | {MessageStatus.SENDING} \
                     or not m.content.strip():
                 continue
@@ -367,7 +385,20 @@ class LocalBotService(BotService):
             if current is None or current.role != MemberRole.BOT:
                 return
             permission = current.bot_permission or BotPermission()
+            if group_reset_target(trigger.content) == bot.name:
+                if sender.id != bot.host_user_id:
+                    key = "ai.group_reset_denied"
+                else:
+                    if trigger.id <= self._sessions.group_bot_context_start(session.id, bot.id):
+                        return
+                    self._sessions.reset_group_bot_context(session.id, bot.id, trigger.id)
+                    key = "ai.group_reset_done"
+                reply = self._new_message(session, bot.id, t(key), MessageStatus.RECEIVED, reply_to=trigger.uuid)
+                await self._deliver_group_reply(reply)
+                return
             if sender.uuid not in permission.allowed_members:
+                return
+            if trigger.id <= self._sessions.group_bot_context_start(session.id, bot.id):
                 return
             await self._answer_group_locked(session, trigger, sender, bot, cfg, permission)
 
@@ -384,6 +415,9 @@ class LocalBotService(BotService):
             reply.content = f"{reply.content}\n\n{t('ai.incomplete')}" if reply.content.strip() else \
                 t("error.ai_failed", reason=t("error.ai_interrupted"))
             self._messages.update(reply)
+        await self._deliver_group_reply(reply)
+
+    async def _deliver_group_reply(self, reply: Message) -> None:
         try:
             await self._chat.deliver(reply.id, truncate_suffix=t("ai.truncated"))
         except DomainError as e:

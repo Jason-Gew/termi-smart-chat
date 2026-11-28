@@ -26,12 +26,16 @@ def _upgrade_chat_v1(conn: Connection) -> None:
             "file_transfer": {"received_bits": "BLOB NOT NULL DEFAULT X''"},
             "session": {"remark": "TEXT"},
         },
-        new_tables=("ai_invocation", "ai_protocol_message", "ai_function_call", "ai_web_search"),
+        new_tables=("ai_invocation", "ai_protocol_message", "ai_function_call", "ai_web_search", "group_bot_context"),
         legacy_indexes={
             "uq_session_peer": "CREATE UNIQUE INDEX uq_session_peer ON session (type, peer_user_id) "
                                "WHERE peer_user_id IS NOT NULL",
         },
     )
+
+
+def _upgrade_chat_v2(conn: Connection) -> None:
+    t.group_bot_context.create(conn, checkfirst=True)
 
 
 def create_sqlite_engine(db_file: Path | None) -> Engine:
@@ -49,7 +53,7 @@ def create_sqlite_engine(db_file: Path | None) -> Engine:
         cur.execute("PRAGMA busy_timeout=5000")
         cur.close()
 
-    initialize_schema(engine, db_file, t.metadata, (_upgrade_chat_v1,))
+    initialize_schema(engine, db_file, t.metadata, (_upgrade_chat_v1, _upgrade_chat_v2))
     return engine
 
 
@@ -99,6 +103,22 @@ class SqliteSessionRepository(SessionRepository):
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+
+    def group_bot_context_start(self, session_id: int, bot_id: int) -> int:
+        table = t.group_bot_context
+        with self._engine.connect() as conn:
+            return conn.execute(select(table.c.after_message_id).where(
+                table.c.session_id == session_id, table.c.bot_id == bot_id)).scalar_one_or_none() or 0
+
+    def reset_group_bot_context(self, session_id: int, bot_id: int, after_message_id: int) -> None:
+        from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+        table = t.group_bot_context
+        stmt = sqlite_insert(table).values(session_id=session_id, bot_id=bot_id, after_message_id=after_message_id)
+        with self._engine.begin() as conn:
+            conn.execute(stmt.on_conflict_do_update(
+                index_elements=[table.c.session_id, table.c.bot_id],
+                set_={"after_message_id": func.max(table.c.after_message_id, after_message_id)}))
 
     def get(self, session_id: int) -> Session | None:
         return _select_one(self._engine, select(t.session).where(t.session.c.id == session_id), Session.model_validate)
