@@ -196,7 +196,6 @@ web_search:
     api_key: "<your-tavily-api-key>"
 ```
 
-See [doc/web-search.md](doc/web-search.md) for model reasoning tiers and protocol details.
 
 ### 4. Keyboard Shortcuts
 
@@ -236,8 +235,7 @@ If you run into any issues, have questions about setup, or want to suggest new f
 - **Questions, Bugs & Feature Requests**: [GitHub Issues](https://github.com/Jason-Gew/termi-smart-chat/issues)
 - **Additional Documentation**:
   - [Security Architecture & Boundaries](doc/security.md)
-  - [AI Web Search & Reasoning Guide](doc/web-search.md)
-  - [Technical Design Specification](doc/termi-smart-chat-v20261121.md)
+
 
 Pull requests and feedback are always welcome.
 
