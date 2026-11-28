@@ -23,11 +23,21 @@ async def collect(provider, turns):
 
 
 async def test_openai_provider_stream_and_errors():
-    turns = [ChatTurn(role="user", content="hi")]
+    turns = [ChatTurn(role="system", content="Be brief."),
+             ChatTurn(role="user", content="hello", message_id=1),
+             ChatTurn(role="assistant", content="Hello!", message_id=2),
+             ChatTurn(role="user", content="hi", message_id=3)]
     ai = AIConfig(timeout_seconds=5)
     with FakeLLM() as llm:
         ok = OpenAIChatProvider(bot_config(llm.base_url), ai)
         assert "".join(await collect(ok, turns)).startswith("Hello from **fake**")
+        assert llm.requests[-1]["messages"] == [
+            {"role": "system", "content": "Be brief."},
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "Hello!"},
+            {"role": "user", "content": "hi"},
+        ]
+        assert llm.requests[-1]["stream"] is True
         await ok.close()
 
         bad = OpenAIChatProvider(bot_config(llm.base_url, key="sk-wrong"), ai)

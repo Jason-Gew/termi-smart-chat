@@ -25,21 +25,42 @@ from tests.support import make_client
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _ddl_columns(sql: str) -> dict[str, list[str]]:
-    conn = sqlite3.connect(":memory:")
-    conn.executescript(sql)
-    tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
-    return {t: [r[1] for r in conn.execute(f"PRAGMA table_info({t})")] for t in tables}
+def _table_schema(conn, table):
+    def normalize(sql):
+        return "".join((sql or "").split()).strip("()").replace('"', '')
+
+    # INTEGER PRIMARY KEY is non-null in practice even when NOT NULL is omitted.
+    columns = [(r[1], r[2], bool(r[3] or r[5]), normalize(r[4]), r[5])
+               for r in conn.execute(f"PRAGMA table_info({table})")]
+    foreign_keys = sorted(r[2:] for r in conn.execute(f"PRAGMA foreign_key_list({table})"))
+    indexes = []
+    for index in conn.execute(f"PRAGMA index_list({table})"):
+        name = index[1]
+        columns_in_index = tuple(r[2] for r in conn.execute(f"PRAGMA index_info('{name}')"))
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (name,)).fetchone()[0]
+        indexes.append((index[2], columns_in_index, normalize(sql)))
+    return columns, foreign_keys, sorted(indexes)
+
+
+def _ddl_schema(sql):
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.executescript(sql)
+        tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        return {t: _table_schema(conn, t) for t in tables}
 
 
 def test_tables_match_ddl(tmp_path):
     engine = create_sqlite_engine(tmp_path / "chat.db")
-    expected = _ddl_columns((ROOT / "doc" / "tables.sql").read_text(encoding="utf-8"))
+    expected = _ddl_schema((ROOT / "doc" / "tables.sql").read_text(encoding="utf-8"))
     conn = sqlite3.connect(tmp_path / "chat.db")
     from termi_smart_chat.repository.journal_tables import create_journal_engine
     journal = create_journal_engine(tmp_path / "journal.db")
     journal_conn = sqlite3.connect(tmp_path / "journal.db")
-    actual = {t: [r[1] for r in (journal_conn if t == "receive_journal" else conn).execute(f"PRAGMA table_info({t})")] for t in expected}
+    chat_tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    journal_tables = {r[0] for r in journal_conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert chat_tables == expected.keys() - {"receive_journal"}
+    assert journal_tables == {"receive_journal"}
+    actual = {t: _table_schema(journal_conn if t == "receive_journal" else conn, t) for t in expected}
     assert actual == expected
     assert conn.execute("PRAGMA user_version").fetchone() == (1,)
     assert journal_conn.execute("PRAGMA user_version").fetchone() == (1,)

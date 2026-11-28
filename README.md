@@ -10,13 +10,24 @@ Windows、macOS 和 Linux 共用以下启动命令。`app.font_size` 只适用�
 
 ```powershell
 uv sync
-# 按 config/config.example.yaml 编辑 config/config.yaml（Broker、AI Bot 的 api_key 都只写在这里）
+# 首次启动生成 config/config.yaml；按终端提示填写后再次运行
 uv run termi-smart-chat
 ```
 
 首次启动会注册本地用户，密码只用于解锁本机密钥文件，不会写入数据库。
 
-在同一台机器上测试两个用户时，用 `--home` 指定另一个根目录。该目录需要包含 `config/config.yaml`，以及 `ca_certs` 配置引用的证书文件。
+在同一台机器上测试两个用户时，用 `--home` 指定另一个根目录。程序会在该目录生成缺失的 `config/config.yaml`；`ca_certs` 配置引用的证书文件需要自行提供。
+
+启动时会自动补齐该根目录下的 `config/`、`data/`、`key/`、`file/`、`file/tmp/`，日志目录按 `app.log_dir` 创建。
+`config/config.yaml` 不存在时，会使用 package 内的模板生成，默认值参照 `config/config.example.yaml`，只包含一个 MQTT 和一个 OpenAI Bot。
+MQTT 用户名、密码默认 `null`；需要认证时同时填写。MQTT `host` 与 AI `api_key` 使用 `"<Must Input Your Own>"` 占位。
+启动时若仍有占位符，终端会列出全部待填字段路径并退出，填写后重新启动；不使用 AI 可将 `ai.bots` 改为 `[]`。
+已有配置不会被覆盖；文件为空或无效，以及已启用 Broker 引用的 CA 证书缺失时，仍会提示错误并退出。
+
+首次启动自动初始化 `data/chat.db` 与 `data/journal.db`。运行时表定义和版本迁移由 package 内的
+`repository/tables.py`、`repository/journal_tables.py` 和 `repository/migrations.py` 管理，
+不依赖源码目录中的文件。[doc/tables.sql](doc/tables.sql) 是结构参考文档，不是启动执行脚本；
+其中 `receive_journal` 属于独立的 `journal.db`，其余表属于 `chat.db`。已有数据库通过版本迁移升级，升级前自动备份。
 
 ```powershell
 uv run termi-smart-chat --home ./tsc-bob

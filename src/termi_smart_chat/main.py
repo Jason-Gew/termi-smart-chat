@@ -4,6 +4,7 @@ from functools import partial
 from pathlib import Path
 
 from loguru import logger
+from yaml import YAMLError
 
 from termi_smart_chat.ai.bot_service import LocalBotService
 from termi_smart_chat.ai.openai_chat import create_provider
@@ -103,13 +104,20 @@ def main(argv: list[str] | None = None) -> int:
 def _run_app(root: Path, show_log: bool) -> int:
     try:
         ctx = build_context(root)
-    except (FileNotFoundError, ValueError) as e:
+    except (FileNotFoundError, ValueError, YAMLError) as e:
         print(f"config error: {e}", file=sys.stderr)
         return 2
     except SchemaMigrationError as e:
         print(f"database migration error: {e}", file=sys.stderr)
         return 2
-    console_sink = setup_logging()
+    except OSError as e:
+        print(f"startup filesystem error: {e}", file=sys.stderr)
+        return 2
+    try:
+        console_sink = setup_logging()
+    except OSError as e:
+        print(f"startup logging error: {e}", file=sys.stderr)
+        return 2
     from termi_smart_chat.tui.ui_logging import UiLogBuffer
     secrets = [bot.api_key.get_secret_value() for bot in ctx.config.ai.bots]
     secrets.append(ctx.config.web_search.tavily.api_key.get_secret_value())

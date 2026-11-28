@@ -113,6 +113,7 @@ class TermiChatApp(App):
         except Exception as e:  # noqa: BLE001 - UI refresh errors must not kill the app
             logger.exception("ui event failed: {}", sanitize(e))
 
+
     async def action_quit(self) -> None:
         if not self._stopping:
             self._stopping = True

@@ -8,11 +8,11 @@ from termi_smart_chat.ai.base import BotService
 from termi_smart_chat.config.app_config import AppConfig, AppPaths
 from termi_smart_chat.model.exception import DomainError
 from termi_smart_chat.model.user_meta import IdentityKeys, User
-from termi_smart_chat.repository.base import FileTransferRepository, MessageRepository, SessionRepository, \
-    UserRepository
+from termi_smart_chat.repository.base import FileTransferRepository, MessageRepository, SessionRepository
+from termi_smart_chat.repository.base import UserRepository
 from termi_smart_chat.repository.ai_repository import AIContextRepository, ToolCallRepository
-from termi_smart_chat.service.base import AuthService, BrokerManager, ChatService, ContactService, CryptoService, \
-    EventSink, FileService, GroupService, KeyStore, PresenceService, ReceiveJournal
+from termi_smart_chat.service.base import AuthService, BrokerManager, ChatService, ContactService, CryptoService
+from termi_smart_chat.service.base import EventSink, FileService, GroupService, KeyStore, PresenceService, ReceiveJournal
 from termi_smart_chat.util.id_generator import Snowflake
 from termi_smart_chat.util.logging import sanitize
 from termi_smart_chat.util.topics import inbox_topic

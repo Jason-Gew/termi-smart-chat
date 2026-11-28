@@ -1,0 +1,61 @@
+# 首次启动配置，根据 config/config.example.yaml 的默认示例生成。
+# 将所有 "<Must Input Your Own>" 替换为自己的值后重新启动。
+# 本文件包含密码和 API Key，不要提交到仓库；修改后需重启生效。
+
+app:
+  sidebar_left_width: 30
+  sidebar_right_width: 32
+  language: zh_CN
+  theme: ansi-dark
+  font_size: null
+  max_file_mb: 20
+  log_level: INFO
+  log_dir: log
+
+presence:
+  interval_seconds: 60
+  inactive_after_missed: 10
+  offline_after_hours: 24
+
+brokers:
+  - name: test-mqtt-broker
+    enabled: true
+    host: "<Must Input Your Own>"
+    port: 8883                # 按自己的 Broker 修改端口及 TLS 设置
+    transport: tcp
+    ws_path: /mqtt
+    tls: true
+    ca_certs: null            # 自签名 CA 证书路径，可选
+    username: null            # 需要认证时，用户名和密码必须同时填写
+    password: null
+    client_id: null
+    topic_prefix: tsc
+    qos: 1
+    keepalive_seconds: 30
+    session_expiry_hours: 168
+
+ai:
+  context_messages: 20
+  timeout_seconds: 600
+  # 默认使用示例中的第一个 OpenAI Bot；使用其他服务商时修改下列设置。
+  # 不使用 AI 时可将 bots 改为 []。
+  bots:
+    - name: GPT 6.1 Sol
+      type: openai_responses
+      compatibility: openai
+      web_search: false
+      base_url: https://api.openai.com/v1
+      model: gpt-6.1-sol
+      api_key: "<Must Input Your Own>"
+      system_prompt: null
+
+web_search:
+  enabled: false
+  provider: tavily
+  timeout_seconds: 20
+  max_tool_rounds: 3
+  max_search_calls: 5
+  tavily:
+    api_key: ""              # 启用搜索前填写自己的 Tavily API Key
+    search_depth: advanced
+    max_results: 5

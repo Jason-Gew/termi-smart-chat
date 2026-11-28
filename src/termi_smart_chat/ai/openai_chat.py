@@ -2,13 +2,25 @@ from collections.abc import AsyncIterator
 
 import openai
 from loguru import logger
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, AsyncStream
+from openai.types.chat import (
+    ChatCompletionAssistantMessageParam, ChatCompletionChunk, ChatCompletionMessageParam,
+    ChatCompletionSystemMessageParam, ChatCompletionUserMessageParam,
+)
 
 from termi_smart_chat.ai.base import AIError, AIIncomplete, AIProvider, ChatTurn
 from termi_smart_chat.config.llm_config import AIConfig, BotConfig, BotType
 from termi_smart_chat.util.logging import sanitize
 
 CONNECT_TIMEOUT = 10
+
+
+def _chat_message(turn: ChatTurn) -> ChatCompletionMessageParam:
+    if turn.role == "system":
+        return ChatCompletionSystemMessageParam(role="system", content=turn.content)
+    if turn.role == "user":
+        return ChatCompletionUserMessageParam(role="user", content=turn.content)
+    return ChatCompletionAssistantMessageParam(role="assistant", content=turn.content)
 
 
 class OpenAIChatProvider(AIProvider):
@@ -28,9 +40,9 @@ class OpenAIChatProvider(AIProvider):
     async def stream_chat(self, turns: list[ChatTurn]) -> AsyncIterator[str]:
         finished = False
         try:
-            stream = await self._client.chat.completions.create(
+            stream: AsyncStream[ChatCompletionChunk] = await self._client.chat.completions.create(
                 model=self._model,
-                messages=[t.model_dump() for t in turns],  # type: ignore[misc]
+                messages=[_chat_message(turn) for turn in turns],
                 stream=True,
             )
             async with stream:
