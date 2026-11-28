@@ -141,3 +141,34 @@ def test_unknown_top_level_section_is_ignored(tmp_path):
     assert "tavily" not in config.model_dump()
     assert not config.web_search.enabled
     assert config.web_search.tavily.api_key.get_secret_value() == ""
+
+
+def test_pure_ai_config_without_brokers_and_atomic_save(tmp_path):
+    from termi_smart_chat.config.bootstrap import config_needs_setup, save_raw_config
+
+    config_file = tmp_path / "config" / "config.yaml"
+    assert config_needs_setup(config_file) == (True, [])
+    config_file.parent.mkdir(parents=True)
+    config_file.write_text("custom_extra:\n  keep: 1\n", encoding="utf-8")
+
+    save_raw_config(config_file, {
+        "app": {"notification_mode": "osc"},
+        "brokers": [],
+        "ai": {
+            "bots": [{
+                "name": "Local Bot",
+                "type": "openai_chat",
+                "compatibility": "generic",
+                "base_url": "http://127.0.0.1:8000/v1",
+                "model": "test-model",
+                "api_key": "sk-pure-ai-test",
+            }],
+        },
+    })
+    assert config_needs_setup(config_file) == (False, [])
+    loaded = load_app_config(tmp_path)
+    assert loaded.brokers == []
+    assert loaded.enabled_brokers() == []
+    assert loaded.app.notification_mode == "osc"
+    assert len(loaded.ai.bots) == 1
+    assert safe_load(config_file.read_text(encoding="utf-8"))["custom_extra"] == {"keep": 1}

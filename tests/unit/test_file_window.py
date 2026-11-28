@@ -360,3 +360,31 @@ def test_direct_transfer_survives_startup_cleanup(tmp_path):
     assert transfers.get_by_message(dropped.id).status == TransferStatus.FAILED
     engine.dispose()
 
+
+async def test_cancel_receive_and_peer_file_cancel_envelope(tmp_path):
+    from termi_smart_chat.model.message import FileCancelPayload
+
+    files, session, peer, messenger = _world(tmp_path)
+    file_uuid = new_uuid4()
+    offer = FilePayload(file_uuid=file_uuid, name="big.bin", size_bytes=6, sha256="aa", chunk_size=3, chunk_count=2)
+    await files.handle(_ctx(files, EnvelopeType.FILE, offer, peer, session))
+    transfer = files._transfers.get_by_uuid(file_uuid)
+    assert transfer is not None and transfer.status == TransferStatus.RECEIVING
+    part = files._receiving[file_uuid].part_path
+    assert part.is_file()
+
+    await files.cancel_transfer(transfer.message_id)
+    updated = files._transfers.get_by_uuid(file_uuid)
+    assert updated.status == TransferStatus.CANCELLED
+    assert not part.exists()
+    assert any(kind == EnvelopeType.FILE_CANCEL and payload.file_uuid == file_uuid
+               for kind, payload in messenger.sent)
+
+    # Peer-initiated FILE_CANCEL aborts an active receive cleanly.
+    file_uuid_2 = new_uuid4()
+    offer_2 = FilePayload(file_uuid=file_uuid_2, name="big2.bin", size_bytes=6, sha256="bb", chunk_size=3, chunk_count=2)
+    await files.handle(_ctx(files, EnvelopeType.FILE, offer_2, peer, session))
+    state = await files.handle(_ctx(files, EnvelopeType.FILE_CANCEL, FileCancelPayload(file_uuid=file_uuid_2), peer, session))
+    assert state.type == JournalStateType.COMPLETED
+    assert files._transfers.get_by_uuid(file_uuid_2).status == TransferStatus.CANCELLED
+

@@ -7,12 +7,15 @@ from loguru import logger
 from pydantic import ValidationError
 
 from termi_smart_chat.config.app_config import AppConfig
-from termi_smart_chat.model.events import MessageChanged, Notice, PendingRequestsChanged, SessionChanged
+from termi_smart_chat.model.events import MessageChanged, MessageDeleted, Notice, PendingRequestsChanged, SessionChanged
 from termi_smart_chat.model.exception import CryptoError, DomainError
 from termi_smart_chat.model.journal import TERMINAL_STATES, JournalEntry, JournalState, JournalStateType, PendingRequest
-from termi_smart_chat.model.message import GROUP_TYPES, INBOX_TYPES, PAYLOAD_TYPES, SENDER_KEYS_TYPES, EmptyPayload, Envelope
-from termi_smart_chat.model.message import EnvelopeType, IncomingMessage, Message, MessageStatus, MessageType, TextPayload
-from termi_smart_chat.model.sessions import MemberRole, Session, SessionStatus, SessionType
+from termi_smart_chat.model.message import (
+    BASE_KEY_TYPES, CONTACT_CONTROL_TYPES, DIRECT_CHAT_TYPES, GROUP_TYPES, INBOX_TYPES, PAYLOAD_TYPES,
+    SENDER_KEYS_TYPES, EmptyPayload, Envelope, EnvelopeType, IncomingMessage, Message, MessageStatus, MessageType,
+    TextPayload,
+)
+from termi_smart_chat.model.sessions import MemberRole, NotifyMode, Session, SessionActivity, SessionStatus, SessionType
 from termi_smart_chat.model.user_meta import User, UserType
 from termi_smart_chat.repository.base import MessageRepository, SessionRepository, UserRepository
 from termi_smart_chat.service.base import BrokerManager, ChatService, CryptoService, EnvelopeHandler, EventSink, KeyStore
@@ -20,7 +23,9 @@ from termi_smart_chat.service.base import InboundContext, MessageListener, Messe
 from termi_smart_chat.util.id_generator import Snowflake, new_message_uuid
 from termi_smart_chat.util.logging import message_context, sanitize
 from termi_smart_chat.util.time import utc_now
-from termi_smart_chat.util.topics import direct_session_uuid, inbox_topic, user_uuid_of_presence
+from termi_smart_chat.util.topics import (
+    direct_session_uuid, inbox_topic, sender_uuid_of_contact_control, user_uuid_of_presence,
+)
 
 FUTURE_TOLERANCE = timedelta(minutes=10)
 PENDING_TTL = timedelta(days=7)
@@ -100,7 +105,12 @@ class MqttChatService(ChatService):
             logger.warning("reject message on unexpected topic from {}", incoming.broker)
             await self._broker.acknowledge(incoming)
             return
-        if incoming.retain and not incoming.topic.endswith("/announcement"):
+        cfg = self._config.broker(incoming.broker)
+        is_contact_ctrl = (
+            cfg is not None
+            and sender_uuid_of_contact_control(incoming.topic, cfg.topic_prefix, self._me.uuid) is not None
+        )
+        if incoming.retain and not incoming.topic.endswith("/announcement") and not is_contact_ctrl:
             logger.warning("reject retained business message from {}", incoming.broker)
             await self._broker.acknowledge(incoming)
             return
@@ -121,6 +131,8 @@ class MqttChatService(ChatService):
         if cfg is None:
             return False
         if incoming.topic == inbox_topic(cfg.topic_prefix, self._me.uuid):
+            return True
+        if sender_uuid_of_contact_control(incoming.topic, cfg.topic_prefix, self._me.uuid) is not None:
             return True
         return self._group_by_topic(incoming.broker, incoming.topic)[0] is not None
 
@@ -164,11 +176,27 @@ class MqttChatService(ChatService):
         except OSError as e:
             logger.error("journal state write failed: {}", sanitize(e))
 
+    async def _clear_retained_topic(self, broker: str, topic: str) -> None:
+        if not self._broker.is_connected(broker):
+            return
+        try:
+            await self._broker.publish(broker, topic, b"", qos=1, retain=True)
+        except (DomainError, OSError, ValueError) as e:
+            logger.debug("clear retained topic {} failed: {}", topic, sanitize(e))
+
     async def _dispatch(self, incoming: IncomingMessage, envelope: Envelope, journal_id: str | None,
                         first_received_at: datetime, prior: JournalState | None) -> JournalState:
         cfg = self._config.broker(incoming.broker)
+        contact_ctrl_sender = (
+            sender_uuid_of_contact_control(incoming.topic, cfg.topic_prefix, self._me.uuid)
+            if cfg is not None else None
+        )
         expiry = timedelta(hours=cfg.session_expiry_hours if cfg else 168) + timedelta(days=1)
-        if envelope.sent_at < first_received_at - expiry or envelope.sent_at > first_received_at + FUTURE_TOLERANCE:
+        skip_past_expiry = contact_ctrl_sender is not None or (
+            incoming.retain and incoming.topic.endswith("/announcement")
+        )
+        if ((not skip_past_expiry and envelope.sent_at < first_received_at - expiry)
+                or envelope.sent_at > first_received_at + FUTURE_TOLERANCE):
             return rejected("stale")
         if prior is None and envelope.uuid in self._seen:
             return _state(JournalStateType.COMPLETED, reason="duplicate")
@@ -177,17 +205,39 @@ class MqttChatService(ChatService):
         if sender is not None and sender.type == UserType.LOCAL:
             return _state(JournalStateType.COMPLETED, reason="own")
         session: Session | None
-        if cfg is not None and incoming.topic == inbox_topic(cfg.topic_prefix, self._me.uuid):
-            if envelope.type not in INBOX_TYPES:
+        if contact_ctrl_sender is not None:
+            if envelope.type not in CONTACT_CONTROL_TYPES or envelope.sender_uuid != contact_ctrl_sender:
                 return rejected("type_not_allowed")
             if envelope.session_uuid != direct_session_uuid(self._me.uuid, envelope.sender_uuid):
                 return rejected("session_mismatch")
             keys = self._sender_keys(envelope, sender)
             if keys is None:
+                if incoming.retain:
+                    await self._clear_retained_topic(incoming.broker, incoming.topic)
                 return rejected("unknown_sender")
             x_pub, ed_pub = keys
-            key = self._crypto.direct_key(x_pub, envelope.session_uuid, self._keystore.get_psk(envelope.session_uuid))
+            key = self._crypto.direct_key(x_pub, envelope.session_uuid, None)
             session = self._sessions.get_by_uuid(envelope.session_uuid)
+        elif cfg is not None and incoming.topic == inbox_topic(cfg.topic_prefix, self._me.uuid):
+            if envelope.type not in INBOX_TYPES:
+                return rejected("type_not_allowed")
+            if envelope.session_uuid != direct_session_uuid(self._me.uuid, envelope.sender_uuid):
+                return rejected("session_mismatch")
+            session = self._sessions.get_by_uuid(envelope.session_uuid)
+            if envelope.type in DIRECT_CHAT_TYPES:
+                if sender is None or sender.type != UserType.CONTACT:
+                    return rejected("not_contact")
+                if session is not None and session.status != SessionStatus.ACTIVE:
+                    return rejected("not_contact")
+            elif envelope.type == EnvelopeType.CONTACT_ACCEPT:
+                if sender is None or sender.type != UserType.CONTACT:
+                    return rejected("unexpected_accept")
+            keys = self._sender_keys(envelope, sender)
+            if keys is None:
+                return rejected("unknown_sender")
+            x_pub, ed_pub = keys
+            psk = None if envelope.type in BASE_KEY_TYPES else self._keystore.get_psk(envelope.session_uuid)
+            key = self._crypto.direct_key(x_pub, envelope.session_uuid, psk)
         else:
             session, is_announcement = self._group_by_topic(incoming.broker, incoming.topic)
             if session is None:
@@ -366,6 +416,25 @@ class MqttChatService(ChatService):
         self._sink.emit(SessionChanged(session_id=session.id))
         return session
 
+    def activate_direct(self, peer: User) -> Session:
+        session_uuid = direct_session_uuid(self._me.uuid, peer.uuid)
+        session = self._sessions.get_by_uuid(session_uuid)
+        if session is not None:
+            was_inactive = session.status != SessionStatus.ACTIVE
+            changed = was_inactive or session.broker != peer.broker
+            if was_inactive:
+                session.status = SessionStatus.ACTIVE
+                session.psk_enabled = False
+                self._keystore.set_psk(session.uuid, None)
+            session.broker = peer.broker
+            if changed:
+                self._sessions.save(session)
+            if was_inactive:
+                self.add_system_message(session.id, "system.contact_readded", name=peer.display_name)
+                self._sink.emit(SessionChanged(session_id=session.id))
+            return session
+        return self.get_or_create_direct(peer)
+
     def _require_session(self, session_id: int) -> Session:
         session = self._sessions.get(session_id)
         if session is None:
@@ -377,14 +446,15 @@ class MqttChatService(ChatService):
         session = self._require_session(session_id)
         if session.type == SessionType.AI:
             raise DomainError("error.use_bot_service")
-        if not session.psk_enabled:
+        local_group = session.is_local_ai_group
+        if not local_group and not session.psk_enabled:
             raise DomainError("error.psk_required")
         if session.status != SessionStatus.ACTIVE:
             raise DomainError("error.session_inactive")
         content = content.strip("\n")
         if not content.strip():
             raise DomainError("error.empty_message")
-        limit = self._text_limit(session)
+        limit = None if local_group else self._text_limit(session)
         if limit is not None and len(content.encode()) > limit:
             raise DomainError("error.text_too_long")
         sender_id = self._me.id
@@ -394,13 +464,15 @@ class MqttChatService(ChatService):
                 raise DomainError("error.bot_not_found")
             sender_id = bot.id
         now = utc_now()
+        status = MessageStatus.SENT if local_group else MessageStatus.SENDING
         message = Message(id=self._ids.next_id(), uuid=new_message_uuid(), session_id=session.id,
                           sender_user_id=sender_id, type=MessageType.TEXT, content=content,
-                          reply_to_uuid=reply_to, mentions=mentions or [], status=MessageStatus.SENDING,
+                          reply_to_uuid=reply_to, mentions=mentions or [], status=status,
                           sent_at=now, created_at=now, updated_at=now)
         self._messages.add(message)
         self._sink.emit(MessageChanged(message=message, is_new=True))
-        await self._deliver(session, message, bot_uuid)
+        if not local_group:
+            await self._deliver(session, message, bot_uuid)
         if session.type == SessionType.GROUP and bot_uuid is None:
             await self._notify_listeners(session, message)
         return message
@@ -427,6 +499,12 @@ class MqttChatService(ChatService):
             raise DomainError("error.use_bot_service")
         if session.status != SessionStatus.ACTIVE:
             raise DomainError("error.session_inactive")
+        if session.is_local_ai_group:
+            message.sent_at = utc_now()
+            message.status = MessageStatus.RECEIVED
+            self._messages.update(message)
+            self._sink.emit(MessageChanged(message=message, is_new=False))
+            return message
         limit = self._text_limit(session)
         if limit is not None and len(message.content.encode()) > limit:
             if truncate_suffix is None:
@@ -493,6 +571,36 @@ class MqttChatService(ChatService):
     def list_messages(self, session_id: int, before_id: int | None = None, limit: int = 50) -> list[Message]:
         return self._messages.list_recent(session_id, limit, before_id)
 
+    def list_messages_until(self, session_id: int, target_message_id: int, min_limit: int = 50) -> list[Message]:
+        return self._messages.list_until(session_id, target_message_id, min_limit)
+
+    def delete_local_message(self, message_id: int) -> None:
+        message = self._messages.get(message_id)
+        if message is None:
+            raise DomainError("error.message_not_found")
+        if self._messages.delete(message_id):
+            self._sink.emit(MessageDeleted(session_id=message.session_id, message_id=message_id))
+            self._sink.emit(SessionChanged(session_id=message.session_id))
+
+    def set_pinned(self, session_id: int, pinned: bool) -> None:
+        session = self._require_session(session_id)
+        if session.pinned == pinned:
+            return
+        session.pinned = pinned
+        self._sessions.save(session)
+        self._sink.emit(SessionChanged(session_id=session_id))
+
+    def set_notify_mode(self, session_id: int, mode: NotifyMode) -> None:
+        session = self._require_session(session_id)
+        if session.notify_mode == mode:
+            return
+        session.notify_mode = mode
+        self._sessions.save(session)
+        self._sink.emit(SessionChanged(session_id=session_id))
+
+    def session_activity(self) -> dict[int, SessionActivity]:
+        return self._messages.session_activity(self._me.id, self._me.uuid)
+
     def mark_read(self, session_id: int, message_id: int) -> None:
         session = self._sessions.get(session_id)
         if session is None:
@@ -509,7 +617,7 @@ class MqttChatService(ChatService):
 
     async def set_psk(self, session_id: int, psk: bytes | None) -> None:
         session = self._require_session(session_id)
-        if session.type == SessionType.AI:
+        if session.type == SessionType.AI or session.is_local_ai_group:
             raise DomainError("error.psk_not_supported")
         if psk is None:
             await self._disable_psk(session)

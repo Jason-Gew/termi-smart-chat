@@ -66,7 +66,7 @@ def test_legacy_columns_and_ai_tables_are_migrated_once(tmp_path):
     group.remark = "Local alias"
     repo.save(group)
     with engine.connect() as conn:
-        assert conn.exec_driver_sql("PRAGMA user_version").scalar_one() == 2
+        assert conn.exec_driver_sql("PRAGMA user_version").scalar_one() == 3
         assert conn.execute(select(t.ai_invocation.c.id)).all() == []
     engine.dispose()
     backup, = (tmp_path / "backups").glob("legacy-remark-*.db")

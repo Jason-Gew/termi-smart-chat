@@ -1,4 +1,6 @@
 import asyncio
+from contextlib import suppress
+from pathlib import Path
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -9,18 +11,49 @@ from rich.cells import cell_len
 from textual import events, on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, HorizontalGroup, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.message import Message as TMessage
 from textual.widgets import Button, Label, Markdown, ProgressBar, Static, TextArea
+from textual.widgets._markdown import MarkdownFence
 
 from termi_smart_chat.i18n import t
 from termi_smart_chat.model.file_transfer import FileTransfer, TransferStatus
 from termi_smart_chat.model.message import Message, MessageStatus, MessageType
-from termi_smart_chat.tui.format import clean_text, format_date, format_size, format_time, system_text
+from termi_smart_chat.tui.format import clean_text, clip_text, format_date, format_size, format_time, system_text
 from termi_smart_chat.tui.widgets.file_name import FileName
+from termi_smart_chat.util.clipboard_image import parse_dropped_paths
 
 MENTION_RE = re.compile(r"@([^\s@]*)$")
 
 GROUP_GAP = timedelta(minutes=1)
+
+
+class CopyableMarkdownFence(MarkdownFence):
+    """在代码块右上角提供一键 Copy 按钮的 Markdown 代码块。"""
+
+    def compose(self) -> ComposeResult:
+        with Horizontal(classes="code-header"):
+            yield Label(self.lexer or "code", classes="code-lang", markup=False)
+            yield Static("", classes="code-spacer")
+            yield Button(t("dialog.copy"), classes="code-copy")
+        yield Label(self._highlighted_code, id="code-content", expand=True)
+
+    def _copy_context(self, block) -> None:
+        super()._copy_context(block)
+        with suppress(NoMatches):
+            self.query_one(".code-lang", Label).update(self.lexer or "code")
+
+    @on(Button.Pressed, ".code-copy")
+    def copy_code(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.app.copy_to_clipboard(self.code)
+        self.app.notify(t("notice.copied"))
+
+
+class ChatMarkdown(Markdown):
+    """带代码块一键复制能力的聊天 Markdown 组件；外链交由上层校验确认。"""
+
+    BLOCKS = {**Markdown.BLOCKS, "fence": CopyableMarkdownFence, "code_block": CopyableMarkdownFence}
 
 
 @dataclass
@@ -29,6 +62,9 @@ class MessageInfo:
     is_self: bool
     is_bot: bool
     transfer: FileTransfer | None = None
+    reply_sender: str | None = None
+    reply_preview: str | None = None
+    reply_deleted: bool = False
 
 
 Describer = Callable[[Message], MessageInfo]
@@ -78,11 +114,26 @@ class Composer(TextArea):
             super().__init__()
             self.text = text
 
+    class FilesDropped(TMessage):
+        def __init__(self, paths: list[Path]) -> None:
+            super().__init__()
+            self.paths = paths
+
     def __init__(self, **kwargs) -> None:
         super().__init__(soft_wrap=True, show_line_numbers=False, highlight_cursor_line=False, **kwargs)
         self.candidates: list[str] = []
         self.suggestions: list[str] = []
         self.candidate_labels: dict[str, str] = {}
+        self.allow_file_drop: bool = False
+
+    def on_paste(self, event: events.Paste) -> None:
+        if self.read_only or not self.allow_file_drop:
+            return
+        dropped = parse_dropped_paths(event.text)
+        if dropped:
+            event.stop()
+            event.prevent_default()
+            self.post_message(self.FilesDropped(dropped))
 
     async def _on_key(self, event: events.Key) -> None:
         if event.key == "enter":
@@ -140,6 +191,7 @@ class FileCard(Vertical):
             yield Label(icon, classes="file-icon")
             yield FileName(self._message.content, classes="file-name")
             yield Label("", classes="file-size")
+            yield Button(t("chat.cancel_transfer"), id=f"cancel-{self._message.id}", classes="file-cancel -danger")
             yield Button(t("chat.open"), id=f"open-{self._message.id}", classes="file-open")
         yield ProgressBar(show_eta=False, show_percentage=True, classes="file-progress")
         yield Label("", classes="file-state")
@@ -151,21 +203,30 @@ class FileCard(Vertical):
         self._transfer = transfer
         size = self.query_one(".file-size", Label)
         bar = self.query_one(ProgressBar)
+        cancel_btn = self.query_one(".file-cancel", Button)
         button = self.query_one(".file-open", Button)
         if transfer is None:
             size.update("")
             bar.add_class("-hidden")
+            cancel_btn.add_class("-hidden")
             button.add_class("-hidden")
             return
         size.update(format_size(transfer.size_bytes))
         active = transfer.status in (TransferStatus.SENDING, TransferStatus.RECEIVING, TransferStatus.STALLED)
         bar.set_class(not active, "-hidden")
+        cancel_btn.set_class(not active, "-hidden")
         bar.update(total=max(transfer.chunk_count, 1), progress=transfer.done_chunks)
         button.set_class(transfer.status != TransferStatus.DONE, "-hidden")
-        self.set_class(transfer.status == TransferStatus.FAILED, "-failed")
+        failed_or_cancelled = transfer.status in (TransferStatus.FAILED, TransferStatus.CANCELLED)
+        self.set_class(failed_or_cancelled, "-failed")
         state = self.query_one(".file-state", Label)
-        state.update(t("chat.failed") if transfer.status == TransferStatus.FAILED else "")
-        state.set_class(transfer.status != TransferStatus.FAILED, "-hidden")
+        if transfer.status == TransferStatus.CANCELLED:
+            state.update(t("chat.cancelled"))
+        elif transfer.status == TransferStatus.FAILED:
+            state.update(t("chat.failed"))
+        else:
+            state.update("")
+        state.set_class(not failed_or_cancelled, "-hidden")
 
 
 class MessageBubble(Vertical):
@@ -185,7 +246,10 @@ class MessageBubble(Vertical):
         body = max((cell_len(line) for line in clean_text(m.content).splitlines()), default=0)
         if m.type != MessageType.TEXT:
             body += 24
-        return min(88, max(meta, body, 12))
+        quote = 0
+        if m.reply_to_uuid:
+            quote = cell_len(self.view.quote_label()) + 2
+        return min(88, max(meta, body, quote, 12))
 
     @property
     def _has_relative_children_width(self) -> bool:
@@ -195,6 +259,17 @@ class MessageBubble(Vertical):
 
 
 class MessageView(HorizontalGroup):
+
+    class ActionRequested(TMessage):
+        def __init__(self, message_id: int, action: str) -> None:
+            super().__init__()
+            self.message_id = message_id
+            self.action = action
+
+    class QuoteClicked(TMessage):
+        def __init__(self, target_uuid: str) -> None:
+            super().__init__()
+            self.target_uuid = target_uuid
 
     def __init__(self, message: Message, info: MessageInfo) -> None:
         super().__init__(classes="message")
@@ -218,6 +293,12 @@ class MessageView(HorizontalGroup):
             MessageStatus.INCOMPLETE: t("chat.incomplete"),
         }.get(self.message.status, "")
 
+    def quote_label(self) -> str:
+        if self.info.reply_deleted or not self.info.reply_preview:
+            return f"↩ {t('chat.reply_deleted')}"
+        return t("chat.reply_quote", name=self.info.reply_sender or "?",
+                 preview=clip_text(self.info.reply_preview, 44))
+
     def compose(self) -> ComposeResult:
         m = self.message
         if m.type == MessageType.SYSTEM:
@@ -240,8 +321,14 @@ class MessageView(HorizontalGroup):
                 else:
                     yield Label(format_time(m.sent_at), classes="message-time")
                     yield Label(self._status_text(), classes="message-status")
+                with Horizontal(classes="message-actions"):
+                    yield Button(t("chat.action_copy"), classes="msg-action msg-act-copy")
+                    yield Button(t("chat.action_reply"), classes="msg-action msg-act-reply")
+                    yield Button(t("chat.action_delete"), classes="msg-action msg-act-delete -danger")
+            if m.reply_to_uuid:
+                yield Button(self.quote_label(), classes="reply-quote")
             if m.type == MessageType.TEXT:
-                yield Markdown(clean_text(m.content), open_links=False, classes="message-body")
+                yield ChatMarkdown(clean_text(m.content), open_links=False, classes="message-body")
             else:
                 yield FileCard(m, self.info.transfer)
             if self.info.is_self:
@@ -249,6 +336,32 @@ class MessageView(HorizontalGroup):
 
     def on_mount(self) -> None:
         self._sync_resend()
+
+    def on_mouse_down(self, event: events.MouseDown) -> None:
+        if event.button == 3 and self.message.type != MessageType.SYSTEM:
+            event.stop()
+            self.post_message(self.ActionRequested(self.message.id, "menu"))
+
+    @on(Button.Pressed, ".msg-act-copy")
+    def handle_copy_action(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.post_message(self.ActionRequested(self.message.id, "copy"))
+
+    @on(Button.Pressed, ".msg-act-reply")
+    def handle_reply_action(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.post_message(self.ActionRequested(self.message.id, "reply"))
+
+    @on(Button.Pressed, ".msg-act-delete")
+    def handle_delete_action(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.post_message(self.ActionRequested(self.message.id, "delete"))
+
+    @on(Button.Pressed, ".reply-quote")
+    def handle_quote_clicked(self, event: Button.Pressed) -> None:
+        event.stop()
+        if self.message.reply_to_uuid:
+            self.post_message(self.QuoteClicked(self.message.reply_to_uuid))
 
     def _sync_resend(self) -> None:
         for button in self.query(".resend-button"):
@@ -283,6 +396,25 @@ class ChatView(Vertical):
     class LoadMore(TMessage):
         pass
 
+    class LinkRequested(TMessage):
+        def __init__(self, url: str) -> None:
+            super().__init__()
+            self.url = url
+
+    class JumpToMessage(TMessage):
+        def __init__(self, target_uuid: str) -> None:
+            super().__init__()
+            self.target_uuid = target_uuid
+
+    class MessageAction(TMessage):
+        def __init__(self, message_id: int, action: str) -> None:
+            super().__init__()
+            self.message_id = message_id
+            self.action = action
+
+    class ReplyCleared(TMessage):
+        pass
+
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
         self.describe: Describer | None = None
@@ -294,6 +426,7 @@ class ChatView(Vertical):
         self._pending: dict[int, Message] = {}
         self._flush_scheduled = False
         self.session_id: int | None = None
+        self.reply_target: Message | None = None
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="chat-header"):
@@ -304,14 +437,112 @@ class ChatView(Vertical):
             yield Button(t("ai.history"), id="btn-ai-history", compact=True)
             yield Button(t("ai.reasoning"), id="btn-ai-reasoning", compact=True)
         yield Static("", id="announcement-bar", classes="-hidden", markup=False)
+        with Horizontal(id="psk-status-bar", classes="-hidden"):
+            yield Label("", id="psk-status-text", markup=False)
+            yield Button(t("chat.psk_verify_card"), id="btn-psk-verify", classes="-hidden")
         yield VerticalScroll(id="message-list")
+        with Vertical(id="psk-guide-card", classes="-hidden"):
+            yield Label(t("chat.psk_guide_title"), id="psk-guide-title", markup=False)
+            yield Static(t("chat.psk_guide_desc"), id="psk-guide-desc", markup=False)
+            with Horizontal(id="psk-guide-actions"):
+                yield Button(t("chat.psk_quick_gen"), id="btn-psk-quick-gen", variant="primary")
+                yield Button(t("chat.psk_quick_set"), id="btn-psk-quick-set")
         yield Button(t("upgrade.new_content"), id="jump-latest", classes="-hidden")
         yield Label("", id="mention-bar", classes="-hidden")
         yield AIProgress(id="ai-progress", classes="-hidden")
+        with Horizontal(id="reply-bar", classes="-hidden"):
+            yield Label("", id="reply-bar-text", markup=False)
+            yield Button("×", id="reply-cancel")
         with Horizontal(id="composer-row"):
             yield Button(t("chat.file"), id="btn-file")
             yield Composer(id="composer", placeholder=t("chat.placeholder"))
             yield Button(t("chat.send"), id="btn-send", variant="primary")
+
+    @on(Markdown.LinkClicked)
+    def handle_markdown_link(self, event: Markdown.LinkClicked) -> None:
+        event.stop()
+        self.post_message(self.LinkRequested(event.href))
+
+    @on(MessageView.QuoteClicked)
+    def handle_quote_clicked(self, event: MessageView.QuoteClicked) -> None:
+        event.stop()
+        self.post_message(self.JumpToMessage(event.target_uuid))
+
+    @on(MessageView.ActionRequested)
+    def handle_message_action(self, event: MessageView.ActionRequested) -> None:
+        event.stop()
+        self.post_message(self.MessageAction(event.message_id, event.action))
+
+    @on(Button.Pressed, "#reply-cancel")
+    def handle_reply_cancel(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.clear_reply_target()
+        self.post_message(self.ReplyCleared())
+
+    def set_psk_state(self, state: str, check_code: str | None = None) -> None:
+        """更新强制 PSK 三态提示条与空态直达引导卡（none / unset / wait / confirmed）。"""
+        bar = self.query_one("#psk-status-bar")
+        bar_text = self.query_one("#psk-status-text", Label)
+        verify_btn = self.query_one("#btn-psk-verify", Button)
+        guide = self.query_one("#psk-guide-card")
+        bar.remove_class("-unset", "-wait")
+        if state == "unset":
+            bar.remove_class("-hidden")
+            bar.add_class("-unset")
+            bar_text.update(t("chat.psk_status_unset"))
+            verify_btn.add_class("-hidden")
+            guide.remove_class("-hidden")
+        elif state == "wait":
+            bar.remove_class("-hidden")
+            bar.add_class("-wait")
+            bar_text.update(t("chat.psk_status_wait", code=check_code or "-"))
+            verify_btn.set_class(not check_code, "-hidden")
+            guide.add_class("-hidden")
+        else:
+            bar.add_class("-hidden")
+            verify_btn.add_class("-hidden")
+            guide.add_class("-hidden")
+
+    def set_file_controls(self, visible: bool, enabled: bool) -> None:
+        btn = self.query_one("#btn-file", Button)
+        btn.set_class(not visible, "-hidden")
+        btn.disabled = not (visible and enabled)
+        self.query_one(Composer).allow_file_drop = bool(visible and enabled)
+
+    def set_reply_target(self, message: Message | None, sender_name: str = "") -> None:
+        self.reply_target = message
+        bar = self.query_one("#reply-bar")
+        if message is None:
+            bar.add_class("-hidden")
+            self.query_one("#reply-bar-text", Label).update("")
+            return
+        preview = clip_text(message.content, 60)
+        self.query_one("#reply-bar-text", Label).update(t("chat.replying_to", name=sender_name, preview=preview))
+        bar.remove_class("-hidden")
+        self.focus_composer()
+
+    def clear_reply_target(self) -> None:
+        self.set_reply_target(None)
+
+    async def remove_message(self, message_id: int) -> None:
+        async with self._render_lock:
+            view = self._find(message_id)
+            if view is not None:
+                await view.remove()
+                self._group_messages()
+                if not self.query(MessageView):
+                    for spacer in self.query("#message-tail-spacer"):
+                        await spacer.remove()
+
+    def highlight_message(self, target_uuid: str) -> bool:
+        target = next((v for v in self.query(MessageView) if v.message.uuid == target_uuid), None)
+        if target is None:
+            return False
+        scroll = self.query_one("#message-list", VerticalScroll)
+        scroll.scroll_to_widget(target, animate=False, top=True)
+        target.add_class("-highlight-jump")
+        self.set_timer(1.5, lambda v=target: v.remove_class("-highlight-jump") if v.is_attached else None)
+        return True
 
     def on_mount(self) -> None:
         self.watch(self.query_one("#message-list"), "scroll_y", self._on_scroll, init=False)
@@ -442,7 +673,10 @@ class ChatView(Vertical):
         await scroll.remove_children()
         self._last_date = None
         self._can_load_more = can_load_more
-        await scroll.mount_all(self._views(messages))
+        views = self._views(messages)
+        if views:
+            views.append(Static("", id="message-tail-spacer"))
+        await scroll.mount_all(views)
         self._group_messages()
         if anchor is not None:
             target = next((v for v in scroll.query(MessageView) if v.message.id == anchor), None)
@@ -513,7 +747,12 @@ class ChatView(Vertical):
         if view is not None:
             await view.update_message(message)
         else:
-            await scroll.mount_all(self._views([message]))
+            new_views = self._views([message])
+            spacer = next(iter(scroll.query("#message-tail-spacer")), None)
+            if spacer is not None:
+                await scroll.mount(*new_views, before=spacer)
+            else:
+                await scroll.mount_all([*new_views, Static("", id="message-tail-spacer")])
         self._group_messages()
         if at_bottom:
             self.call_after_refresh(scroll.anchor)

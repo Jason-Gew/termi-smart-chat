@@ -22,6 +22,11 @@ class MessageChanged(UiEvent):
     is_new: bool
 
 
+class MessageDeleted(UiEvent):
+    session_id: int
+    message_id: int
+
+
 class SessionChanged(UiEvent):
     session_id: int
     reset_messages: bool = False

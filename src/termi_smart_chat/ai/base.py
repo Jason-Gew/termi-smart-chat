@@ -89,7 +89,7 @@ class BotService(ABC):
     def set_context_messages(self, session_id: int, count: int | None) -> None: ...
 
     @abstractmethod
-    def chat(self, session_id: int, content: str) -> AsyncIterator[str]:
+    def chat(self, session_id: int, content: str, reply_to: str | None = None) -> AsyncIterator[str]:
         """保存用户消息并流式生成回复，按顺序产出文本增量；界面通过 EventSink 的 MessageChanged 刷新。"""
 
     @abstractmethod

@@ -17,9 +17,10 @@ class AppHeader(Horizontal):
     def __init__(self, user_name: str, **kwargs) -> None:
         super().__init__(**kwargs)
         self._user_name = user_name
+        self._compact = False
 
     def compose(self) -> ComposeResult:
-        yield Label(t("app.title"), id="app-title")
+        yield HeaderButton(f"{t('app.title')} ▼", id="user-menu")
         yield HeaderButton("", id="mqtt-status")
         yield Label(t("header.no_session"), id="e2ee-status")
         yield Label("", id="header-spacer")
@@ -31,7 +32,11 @@ class AppHeader(Horizontal):
                 [(Text(name), name) for name in sorted(self.app.available_themes)],
                 value=self.app.theme, allow_blank=False, compact=True, id="theme-select", tooltip=t("header.theme"),
             )
-            yield HeaderButton(self._user_name, id="user-menu")
+
+    def set_compact(self, compact: bool) -> None:
+        self._compact = compact
+        if self.query("#user-menu"):
+            self.query_one("#user-menu", Button).label = "▼" if compact else f"{t('app.title')} ▼"
 
     def on_mount(self) -> None:
         self.watch(self.app, "theme", self._sync_theme, init=False)
@@ -48,6 +53,14 @@ class AppHeader(Horizontal):
         enabled = [s for s in statuses.values() if s.enabled]
         connected = sum(1 for s in enabled if s.connected)
         button = self.query_one("#mqtt-status", Button)
+        if not enabled:
+            button.label = t("header.pure_ai_mode")
+            button.set_class(False, "-ok")
+            button.set_class(False, "-partial")
+            button.set_class(False, "-down")
+            button.set_class(True, "-ai")
+            return
+        button.set_class(False, "-ai")
         button.label = f"{t('header.mqtt', connected=connected, enabled=len(enabled))} {t('header.connected')}"
         button.set_class(connected == len(enabled) and connected > 0, "-ok")
         button.set_class(0 < connected < len(enabled), "-partial")

@@ -28,7 +28,20 @@ class MemberStatus(StrEnum):
     PENDING = "pending"
 
 
+class NotifyMode(StrEnum):
+    ALL = "all"
+    MENTIONS = "mentions"
+    MUTE = "mute"
+
+
 MAX_GROUP_MEMBERS = 30
+
+
+class SessionActivity(BaseModel):
+    session_id: int
+    unread_count: int = 0
+    unread_mentions: int = 0
+    last_message_at: UtcDatetime | None = None
 
 
 class BotPermission(BaseModel):
@@ -56,8 +69,14 @@ class Session(BaseModel):
     announcement: str | None = None
     announcement_at: UtcDatetime | None = None
     last_read_message_id: int | None = None
+    pinned: bool = False
+    notify_mode: NotifyMode = NotifyMode.ALL
     created_at: UtcDatetime
     updated_at: UtcDatetime
+
+    @property
+    def is_local_ai_group(self) -> bool:
+        return self.type == SessionType.GROUP and self.broker is None
 
     @property
     def display_name(self) -> str:

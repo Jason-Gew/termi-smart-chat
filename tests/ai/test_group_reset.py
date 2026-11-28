@@ -129,6 +129,6 @@ def test_version_one_database_gets_context_table(tmp_path):
     try:
         assert SqliteSessionRepository(engine).group_bot_context_start(1, 2) == 0
         with engine.connect() as conn:
-            assert conn.exec_driver_sql("PRAGMA user_version").scalar_one() == 2
+            assert conn.exec_driver_sql("PRAGMA user_version").scalar_one() == 3
     finally:
         engine.dispose()

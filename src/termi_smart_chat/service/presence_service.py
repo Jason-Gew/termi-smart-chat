@@ -9,8 +9,9 @@ from termi_smart_chat.config.app_config import AppConfig, PresenceConfig
 from termi_smart_chat.model.events import PresenceChanged
 from termi_smart_chat.model.exception import DomainError
 from termi_smart_chat.model.message import IncomingMessage
+from termi_smart_chat.model.sessions import SessionStatus, SessionType
 from termi_smart_chat.model.user_meta import Presence, PresenceState, User, UserType
-from termi_smart_chat.repository.base import UserRepository
+from termi_smart_chat.repository.base import SessionRepository, UserRepository
 from termi_smart_chat.service.base import BrokerManager, EventSink, PresenceService
 from termi_smart_chat.util.logging import sanitize
 from termi_smart_chat.util.time import format_utc, parse_utc, utc_now
@@ -40,15 +41,24 @@ class _Track:
 class MqttPresenceService(PresenceService):
 
     def __init__(self, me: User, config: AppConfig, broker: BrokerManager, users: UserRepository,
-                 sink: EventSink) -> None:
+                 sessions: SessionRepository, sink: EventSink) -> None:
         self._me = me
         self._config = config
         self._cfg = config.presence
         self._broker = broker
         self._users = users
+        self._sessions = sessions
         self._sink = sink
         self._tracks: dict[int, _Track] = {}
         broker.add_connect_listener(self._on_connected)
+
+    def _has_active_group_with(self, user_id: int) -> bool:
+        for session in self._sessions.list_by_type(SessionType.GROUP):
+            if session.status != SessionStatus.ACTIVE:
+                continue
+            if any(member.user_id == user_id for member in self._sessions.list_members(session.id)):
+                return True
+        return False
 
     def _track(self, user: User) -> _Track:
         track = self._tracks.get(user.id)
@@ -70,9 +80,25 @@ class MqttPresenceService(PresenceService):
         except DomainError as e:
             logger.error("watch presence failed: {}", e.error_code)
 
+    async def unwatch(self, user: User) -> None:
+        if user.type == UserType.CONTACT or self._has_active_group_with(user.id):
+            return
+        self._tracks.pop(user.id, None)
+        if not user.broker or not user.inbox_topic:
+            return
+        cfg = self._config.broker(user.broker)
+        if cfg is None or not cfg.enabled:
+            return
+        try:
+            await self._broker.unsubscribe(cfg.name, [presence_topic_of_inbox(user.inbox_topic)])
+        except DomainError as e:
+            logger.debug("unwatch presence failed: {}", e.error_code)
+
     async def watch_all(self) -> None:
-        for user_type in (UserType.CONTACT, UserType.PEER):
-            for user in self._users.list_by_type(user_type):
+        for user in self._users.list_by_type(UserType.CONTACT):
+            await self.watch(user)
+        for user in self._users.list_by_type(UserType.PEER):
+            if self._has_active_group_with(user.id):
                 await self.watch(user)
 
     async def _on_connected(self, broker: str) -> None:
@@ -122,6 +148,8 @@ class MqttPresenceService(PresenceService):
             return
         user = self._users.get_by_uuid(user_uuid)
         if user is None or user.type not in (UserType.CONTACT, UserType.PEER):
+            return
+        if user.type == UserType.PEER and not self._has_active_group_with(user.id):
             return
         if not incoming.payload:
             return

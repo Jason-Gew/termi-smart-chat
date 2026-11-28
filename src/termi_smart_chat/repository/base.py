@@ -2,7 +2,7 @@ from abc import ABC, abstractmethod
 
 from termi_smart_chat.model.file_transfer import FileTransfer
 from termi_smart_chat.model.message import Message
-from termi_smart_chat.model.sessions import Session, SessionMember, SessionType
+from termi_smart_chat.model.sessions import Session, SessionActivity, SessionMember, SessionType
 from termi_smart_chat.model.user_meta import User, UserType
 
 
@@ -89,8 +89,18 @@ class MessageRepository(ABC):
         ...
 
     @abstractmethod
+    def delete(self, message_id: int) -> bool:
+        """按 ID 删除单条本地消息；存在并删除返回 True。"""
+        ...
+
+    @abstractmethod
     def list_recent(self, session_id: int, limit: int, before_id: int | None = None) -> list[Message]:
         """按 id 升序返回 before_id 之前最近的 limit 条。"""
+        ...
+
+    @abstractmethod
+    def list_until(self, session_id: int, target_message_id: int, min_limit: int = 50) -> list[Message]:
+        """按 id 升序返回从目标消息附近（含目标）直至最新消息的窗口。"""
         ...
 
     @abstractmethod
@@ -105,6 +115,11 @@ class MessageRepository(ABC):
 
     @abstractmethod
     def count_unread(self, session_id: int, after_id: int | None, local_user_id: int) -> int:
+        ...
+
+    @abstractmethod
+    def session_activity(self, local_user_id: int, local_user_uuid: str) -> dict[int, SessionActivity]:
+        """批量汇总每个会话的未读数、未读 @我 数及最新非系统消息时间。"""
         ...
 
     @abstractmethod

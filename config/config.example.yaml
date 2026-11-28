@@ -11,6 +11,7 @@ app:
   font_size: null              # 字符高度（像素），取值 8~72；null 表示不改终端字体
                                # 只对经典 Windows 控制台生效。Windows Terminal 和 Cursor 终端自己决定字号
   max_file_mb: 20              # 单文件上限，取值 1~100
+  notification_mode: bell      # 终端提醒方式：none / bell / osc / both
   log_level: INFO              # 控制台日志级别；文件固定 DEBUG
   log_dir: log                 # 应用日志目录，相对项目根；UTC 按日轮转，保留 14 天
 
@@ -131,7 +132,7 @@ web_search:
   enabled: false              # 此开关和 Bot 的 web_search 都开启时才提供搜索工具
   provider: tavily
   timeout_seconds: 20         # 1–3600，修改后重启生效；Tavily SDK 上限 120 秒
-  max_tool_rounds: 3          # 每次回答最多 3 轮工具调用，之后进入最终回答
+  max_tool_rounds: 5          # 每次回答最多 3 轮工具调用，之后进入最终回答
   max_search_calls: 5         # 每次回答最多 5 次调用尝试，一轮可有多次
   tavily:
     api_key: "<tavily-api-key>"

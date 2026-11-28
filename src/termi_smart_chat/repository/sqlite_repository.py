@@ -1,14 +1,14 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from sqlalchemy import Engine, Table, create_engine, delete, event, func, insert, select, update
+from sqlalchemy import Engine, Table, create_engine, delete, event, func, insert, inspect, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.engine import Connection, RowMapping
 from sqlalchemy.sql import Select
 
 from termi_smart_chat.model.file_transfer import FileTransfer, TransferStatus
 from termi_smart_chat.model.message import Message, MessageStatus, MessageType
-from termi_smart_chat.model.sessions import BotPermission, Session, SessionMember, SessionType
+from termi_smart_chat.model.sessions import BotPermission, Session, SessionActivity, SessionMember, SessionType
 from termi_smart_chat.model.user_meta import User, UserType
 from termi_smart_chat.repository import tables as t
 from termi_smart_chat.repository.base import (
@@ -24,7 +24,11 @@ def _upgrade_chat_v1(conn: Connection) -> None:
         added_columns={
             "app_user": {"password_hint": "TEXT"},
             "file_transfer": {"received_bits": "BLOB NOT NULL DEFAULT X''"},
-            "session": {"remark": "TEXT"},
+            "session": {
+                "remark": "TEXT",
+                "pinned": "INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1))",
+                "notify_mode": "TEXT NOT NULL DEFAULT 'all'",
+            },
         },
         new_tables=("ai_invocation", "ai_protocol_message", "ai_function_call", "ai_web_search", "group_bot_context"),
         legacy_indexes={
@@ -36,6 +40,14 @@ def _upgrade_chat_v1(conn: Connection) -> None:
 
 def _upgrade_chat_v2(conn: Connection) -> None:
     t.group_bot_context.create(conn, checkfirst=True)
+
+
+def _upgrade_chat_v3(conn: Connection) -> None:
+    existing = {column["name"] for column in inspect(conn).get_columns("session")}
+    if "pinned" not in existing:
+        conn.exec_driver_sql("ALTER TABLE session ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1))")
+    if "notify_mode" not in existing:
+        conn.exec_driver_sql("ALTER TABLE session ADD COLUMN notify_mode TEXT NOT NULL DEFAULT 'all'")
 
 
 def create_sqlite_engine(db_file: Path | None) -> Engine:
@@ -53,7 +65,7 @@ def create_sqlite_engine(db_file: Path | None) -> Engine:
         cur.execute("PRAGMA busy_timeout=5000")
         cur.close()
 
-    initialize_schema(engine, db_file, t.metadata, (_upgrade_chat_v1, _upgrade_chat_v2))
+    initialize_schema(engine, db_file, t.metadata, (_upgrade_chat_v1, _upgrade_chat_v2, _upgrade_chat_v3))
     return engine
 
 
@@ -199,6 +211,11 @@ class SqliteMessageRepository(MessageRepository):
             conn.execute(update(t.session_message).where(t.session_message.c.id == message.id)
                          .values(**message.model_dump(exclude={"id"})))
 
+    def delete(self, message_id: int) -> bool:
+        with self._engine.begin() as conn:
+            deleted = conn.execute(delete(t.session_message).where(t.session_message.c.id == message_id)).rowcount
+        return deleted > 0
+
     def delete_by_session(self, session_id: int) -> None:
         with self._engine.begin() as conn:
             conn.execute(delete(t.session_message).where(t.session_message.c.session_id == session_id))
@@ -210,6 +227,19 @@ class SqliteMessageRepository(MessageRepository):
         stmt = stmt.order_by(t.session_message.c.id.desc()).limit(limit)
         with self._engine.connect() as conn:
             rows = conn.execute(stmt).mappings().all()
+        return [self._model(r) for r in reversed(rows)]
+
+    def list_until(self, session_id: int, target_message_id: int, min_limit: int = 50) -> list[Message]:
+        c = t.session_message.c
+        with self._engine.connect() as conn:
+            newer_count = int(conn.execute(
+                select(func.count()).select_from(t.session_message)
+                .where(c.session_id == session_id, c.id >= target_message_id)
+            ).scalar_one())
+            limit = max(min_limit, newer_count + 10)
+            rows = conn.execute(
+                select(t.session_message).where(c.session_id == session_id).order_by(c.id.desc()).limit(limit)
+            ).mappings().all()
         return [self._model(r) for r in reversed(rows)]
 
     def first_text(self, session_id: int) -> Message | None:
@@ -229,6 +259,37 @@ class SqliteMessageRepository(MessageRepository):
             stmt = stmt.where(t.session_message.c.id > after_id)
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar_one())
+
+    def session_activity(self, local_user_id: int, local_user_uuid: str) -> dict[int, SessionActivity]:
+        m, s = t.session_message.c, t.session.c
+        activity: dict[int, SessionActivity] = {}
+        with self._engine.connect() as conn:
+            latest_rows = conn.execute(
+                select(m.session_id, func.max(m.sent_at).label("last_at"))
+                .where(m.type != MessageType.SYSTEM)
+                .group_by(m.session_id)
+            ).all()
+            for session_id, last_at in latest_rows:
+                activity[session_id] = SessionActivity(session_id=session_id, last_message_at=last_at)
+
+            unread_stmt = (
+                select(m.session_id, m.mentions)
+                .join(t.session, s.id == m.session_id)
+                .where(
+                    m.sender_user_id != local_user_id,
+                    m.type != MessageType.SYSTEM,
+                    (s.last_read_message_id.is_(None)) | (m.id > s.last_read_message_id),
+                )
+            )
+            for session_id, mentions in conn.execute(unread_stmt).all():
+                entry = activity.get(session_id)
+                if entry is None:
+                    entry = SessionActivity(session_id=session_id)
+                    activity[session_id] = entry
+                entry.unread_count += 1
+                if mentions and local_user_uuid in mentions:
+                    entry.unread_mentions += 1
+        return activity
 
     def mark_interrupted(self) -> int:
         """文本 sending 改为 failed，streaming 改为 incomplete。文件消息留着，供点对点续传。"""

@@ -62,7 +62,7 @@ def test_tables_match_ddl(tmp_path):
     assert journal_tables == {"receive_journal"}
     actual = {t: _table_schema(journal_conn if t == "receive_journal" else conn, t) for t in expected}
     assert actual == expected
-    assert conn.execute("PRAGMA user_version").fetchone() == (2,)
+    assert conn.execute("PRAGMA user_version").fetchone() == (3,)
     assert journal_conn.execute("PRAGMA user_version").fetchone() == (1,)
     assert not (tmp_path / "backups").exists()
     conn.close()

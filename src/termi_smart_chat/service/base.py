@@ -10,7 +10,7 @@ from termi_smart_chat.model.events import UiEvent
 from termi_smart_chat.model.exception import BrokerRejected
 from termi_smart_chat.model.journal import JournalEntry, JournalState, PendingRequest
 from termi_smart_chat.model.message import Envelope, EnvelopeHeader, EnvelopeType, IncomingMessage, Message
-from termi_smart_chat.model.sessions import BotPermission, Session, SessionMember
+from termi_smart_chat.model.sessions import BotPermission, NotifyMode, Session, SessionActivity, SessionMember
 from termi_smart_chat.model.user_meta import IdentityKeys, Invite, Presence, User
 
 # MQTT 5 PUBACK：Quota exceeded。连接保持，但这一条发布被拒绝。
@@ -229,6 +229,11 @@ class Messenger(ABC):
         ...
 
     @abstractmethod
+    async def clear_contact_control(self, peer: User) -> None:
+        """清除本方发布在对方联系人控制 Topic 上的 retain 报文。"""
+        ...
+
+    @abstractmethod
     async def send_group(self, session: Session, envelope_type: EnvelopeType, payload: BaseModel, *,
                          envelope_uuid: str | None = None, sent_at: datetime | None = None) -> Envelope:
         ...
@@ -298,6 +303,21 @@ class ContactService(ABC):
     def mark_verified(self, user_id: int, verified: bool) -> None:
         ...
 
+    @abstractmethod
+    async def delete_contact(self, user_id: int) -> None:
+        """在线发送 retain 删除通知并清理本机联系人及单聊记录。"""
+        ...
+
+    @abstractmethod
+    async def readd_contact(self, user_id: int) -> User:
+        """重新向已解除关系的历史联系人发起好友申请。"""
+        ...
+
+    @abstractmethod
+    def delete_local_direct_session(self, session_id: int) -> None:
+        """手动删除已处于只读状态的本地单聊会话及历史记录。"""
+        ...
+
 
 class PresenceService(ABC):
 
@@ -314,6 +334,11 @@ class PresenceService(ABC):
     @abstractmethod
     async def watch(self, user: User) -> None:
         """订阅某个用户的 presence。"""
+        ...
+
+    @abstractmethod
+    async def unwatch(self, user: User) -> None:
+        """当用户不再是联系人且无共同活跃群聊时，退订其 presence。"""
         ...
 
     @abstractmethod
@@ -354,6 +379,11 @@ class ChatService(ABC):
         ...
 
     @abstractmethod
+    def activate_direct(self, peer: User) -> Session:
+        """创建或重新激活点对点单聊（重加联系人时将只读会话恢复为活跃并清空旧 PSK）。"""
+        ...
+
+    @abstractmethod
     async def send_text(self, session_id: int, content: str, mentions: list[str] | None = None,
                         reply_to: str | None = None, bot_uuid: str | None = None) -> Message:
         ...
@@ -376,6 +406,27 @@ class ChatService(ABC):
 
     @abstractmethod
     def list_messages(self, session_id: int, before_id: int | None = None, limit: int = 50) -> list[Message]:
+        ...
+
+    @abstractmethod
+    def list_messages_until(self, session_id: int, target_message_id: int, min_limit: int = 50) -> list[Message]:
+        ...
+
+    @abstractmethod
+    def delete_local_message(self, message_id: int) -> None:
+        """仅删除本机数据库中的单条消息记录，不发送网络撤回。"""
+        ...
+
+    @abstractmethod
+    def set_pinned(self, session_id: int, pinned: bool) -> None:
+        ...
+
+    @abstractmethod
+    def set_notify_mode(self, session_id: int, mode: NotifyMode) -> None:
+        ...
+
+    @abstractmethod
+    def session_activity(self) -> dict[int, SessionActivity]:
         ...
 
     @abstractmethod
@@ -420,7 +471,12 @@ class GroupService(ABC):
     def set_remark(self, session_id: int, remark: str | None) -> None: ...
 
     @abstractmethod
-    async def create(self, broker: str, name: str, description: str | None) -> Session:
+    async def create(self, broker: str | None, name: str, description: str | None) -> Session:
+        ...
+
+    @abstractmethod
+    async def bind_broker(self, session_id: int, broker: str) -> Session:
+        """将本地纯 AI 群聊绑定到指定 Broker，升级为端到端加密群聊（升级后须配置 PSK）。"""
         ...
 
     @abstractmethod
@@ -480,6 +536,16 @@ class FileService(ABC):
 
     @abstractmethod
     async def send_file(self, session_id: int, path: Path) -> Message:
+        ...
+
+    @abstractmethod
+    async def cancel_transfer(self, message_id: int) -> None:
+        """取消正在进行中的文件发送或接收，并尽力通知对端。"""
+        ...
+
+    @abstractmethod
+    async def cancel_session_transfers(self, session_id: int) -> None:
+        """本地中止指定会话下所有尚未完成的文件传输并清理临时文件。"""
         ...
 
     @abstractmethod

@@ -1,3 +1,5 @@
+import base64
+import binascii
 import hashlib
 import os
 import threading
@@ -205,6 +207,23 @@ class FileKeyStore(KeyStore):
 def fingerprint_of(ed25519_public: bytes, x25519_public: bytes) -> str:
     digest = hashlib.sha256(ed25519_public + x25519_public).digest()[:16].hex().upper()
     return " ".join(digest[i:i + 4] for i in range(0, len(digest), 4))
+
+
+def decode_psk(text: str) -> bytes | None:
+    """将 64 位 hex 或 44 位标准 Base64 严格解码为 32 字节 PSK，无效返回 None。"""
+    cleaned = text.strip()
+    if len(cleaned) == 64:
+        try:
+            return bytes.fromhex(cleaned)
+        except ValueError:
+            return None
+    if len(cleaned) == 44:
+        try:
+            raw = base64.b64decode(cleaned, validate=True)
+        except (binascii.Error, ValueError):
+            return None
+        return raw if len(raw) == 32 else None
+    return None
 
 
 def psk_check_code(psk: bytes) -> str:

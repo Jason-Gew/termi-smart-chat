@@ -37,8 +37,10 @@ class EnvelopeType(StrEnum):
     FILE_ACK = "file_ack"
     FILE_RESUME = "file_resume"
     FILE_COMPLETE = "file_complete"
+    FILE_CANCEL = "file_cancel"
     CONTACT_REQUEST = "contact_request"
     CONTACT_ACCEPT = "contact_accept"
+    CONTACT_DELETE = "contact_delete"
     GROUP_INVITE = "group_invite"
     GROUP_KEY = "group_key"
     GROUP_REMOVED = "group_removed"
@@ -55,10 +57,19 @@ class EnvelopeType(StrEnum):
 
 INBOX_TYPES = frozenset({
     EnvelopeType.TEXT, EnvelopeType.FILE, EnvelopeType.FILE_CHUNK,
-    EnvelopeType.FILE_ACK, EnvelopeType.FILE_RESUME, EnvelopeType.FILE_COMPLETE,
+    EnvelopeType.FILE_ACK, EnvelopeType.FILE_RESUME, EnvelopeType.FILE_COMPLETE, EnvelopeType.FILE_CANCEL,
     EnvelopeType.CONTACT_REQUEST, EnvelopeType.CONTACT_ACCEPT,
     EnvelopeType.GROUP_INVITE, EnvelopeType.GROUP_KEY, EnvelopeType.GROUP_REMOVED,
     EnvelopeType.GROUP_JOIN_REQUEST, EnvelopeType.PSK_OFF, EnvelopeType.PING, EnvelopeType.PONG,
+})
+CONTACT_CONTROL_TYPES = frozenset({EnvelopeType.CONTACT_DELETE})
+BASE_KEY_TYPES = frozenset({
+    EnvelopeType.CONTACT_REQUEST, EnvelopeType.CONTACT_ACCEPT, EnvelopeType.CONTACT_DELETE,
+})
+DIRECT_CHAT_TYPES = frozenset({
+    EnvelopeType.TEXT, EnvelopeType.FILE, EnvelopeType.FILE_CHUNK,
+    EnvelopeType.FILE_ACK, EnvelopeType.FILE_RESUME, EnvelopeType.FILE_COMPLETE, EnvelopeType.FILE_CANCEL,
+    EnvelopeType.PSK_OFF, EnvelopeType.PING, EnvelopeType.PONG,
 })
 GROUP_TYPES = frozenset({
     EnvelopeType.TEXT,
@@ -156,6 +167,10 @@ class FileCompletePayload(_Payload):
     sha256: str
 
 
+class FileCancelPayload(_Payload):
+    file_uuid: str
+
+
 class ContactPayload(_Payload):
     invite: Invite
 
@@ -209,8 +224,10 @@ PAYLOAD_TYPES: dict[EnvelopeType, type[BaseModel]] = {
     EnvelopeType.FILE_ACK: FileAckPayload,
     EnvelopeType.FILE_RESUME: FileAckPayload,
     EnvelopeType.FILE_COMPLETE: FileCompletePayload,
+    EnvelopeType.FILE_CANCEL: FileCancelPayload,
     EnvelopeType.CONTACT_REQUEST: ContactPayload,
     EnvelopeType.CONTACT_ACCEPT: ContactPayload,
+    EnvelopeType.CONTACT_DELETE: EmptyPayload,
     EnvelopeType.GROUP_INVITE: GroupInvitePayload,
     EnvelopeType.GROUP_KEY: GroupKeyPayload,
     EnvelopeType.GROUP_REMOVED: GroupRemovedPayload,

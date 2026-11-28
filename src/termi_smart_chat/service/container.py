@@ -15,7 +15,7 @@ from termi_smart_chat.service.base import AuthService, BrokerManager, ChatServic
 from termi_smart_chat.service.base import EventSink, FileService, GroupService, KeyStore, PresenceService, ReceiveJournal
 from termi_smart_chat.util.id_generator import Snowflake
 from termi_smart_chat.util.logging import sanitize
-from termi_smart_chat.util.topics import inbox_topic
+from termi_smart_chat.util.topics import contact_control_subscription, inbox_topic
 
 
 @dataclass
@@ -58,7 +58,10 @@ class Services:
         self.ctx.messages.mark_interrupted()
         self.ctx.transfers.fail_unfinished()
         for cfg in self.ctx.config.enabled_brokers():
-            await self.broker.subscribe(cfg.name, [inbox_topic(cfg.topic_prefix, self.me.uuid)])
+            await self.broker.subscribe(cfg.name, [
+                inbox_topic(cfg.topic_prefix, self.me.uuid),
+                contact_control_subscription(cfg.topic_prefix, self.me.uuid),
+            ])
         for broker, topics in self.groups.subscribe_topics().items():
             try:
                 await self.broker.subscribe(broker, topics)

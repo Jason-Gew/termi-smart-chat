@@ -9,6 +9,7 @@ app:
   theme: ansi-dark
   font_size: null
   max_file_mb: 20
+  notification_mode: bell
   log_level: INFO
   log_dir: log
 
@@ -53,7 +54,7 @@ web_search:
   enabled: false
   provider: tavily
   timeout_seconds: 20
-  max_tool_rounds: 3
+  max_tool_rounds: 5
   max_search_calls: 5
   tavily:
     api_key: ""              # 启用搜索前填写自己的 Tavily API Key

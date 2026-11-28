@@ -1,6 +1,6 @@
 [project]
 name = "termi-smart-chat"
-version = "0.1.1"
+version = "0.1.2"
 description = "End-2-End encrypted terminal chat, with AI assistance."
 
 requires-python = ">=3.14"

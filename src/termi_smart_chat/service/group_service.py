@@ -227,15 +227,25 @@ class MqttGroupService(GroupService, EnvelopeHandler):
 
     # ---------------------------------------------------------------- owner operations
 
-    async def create(self, broker: str, name: str, description: str | None) -> Session:
-        cfg = self._config.broker(broker)
-        if cfg is None or not cfg.enabled:
-            raise DomainError("error.session_readonly", broker=broker)
+    async def create(self, broker: str | None, name: str, description: str | None) -> Session:
         name = name.strip()
         if not name:
             raise DomainError("error.name_required")
         group_uuid = new_uuid4()
         now = utc_now()
+        if broker is None:
+            session = Session(id=self._ids.next_id(), uuid=group_uuid, type=SessionType.GROUP,
+                              status=SessionStatus.ACTIVE, name=name, description=description or None,
+                              broker=None, topic=None, owner_user_id=self._me.id,
+                              key_version=0, state_version=1, created_at=now, updated_at=now)
+            self._sessions.save(session)
+            self._sessions.replace_members(session.id, [self._new_member(session, self._me, MemberRole.OWNER)])
+            self._chat.add_system_message(session.id, "system.local_ai_group_created", name=name)
+            self._sink.emit(SessionChanged(session_id=session.id))
+            return session
+        cfg = self._config.broker(broker)
+        if cfg is None or not cfg.enabled:
+            raise DomainError("error.session_readonly", broker=broker)
         session = Session(id=self._ids.next_id(), uuid=group_uuid, type=SessionType.GROUP,
                           status=SessionStatus.ACTIVE, name=name, description=description or None, broker=broker,
                           topic=group_topic(cfg.topic_prefix, group_uuid), owner_user_id=self._me.id,
@@ -248,9 +258,30 @@ class MqttGroupService(GroupService, EnvelopeHandler):
         self._sink.emit(SessionChanged(session_id=session.id))
         return session
 
+    async def bind_broker(self, session_id: int, broker: str) -> Session:
+        session = self._require_group(session_id)
+        self._require_owner(session)
+        if not session.is_local_ai_group:
+            raise DomainError("error.group_already_bound")
+        cfg = self._config.broker(broker)
+        if cfg is None or not cfg.enabled:
+            raise DomainError("error.session_readonly", broker=broker)
+        session.broker = broker
+        session.topic = group_topic(cfg.topic_prefix, session.uuid)
+        session.psk_enabled = False
+        session.state_version += 1
+        self._sessions.save(session)
+        self._rotate(session)
+        await self._subscribe(session)
+        self._chat.add_system_message(session.id, "system.group_bound_broker", broker=broker)
+        self._sink.emit(SessionChanged(session_id=session.id))
+        return session
+
     def export_invite(self, session_id: int) -> str:
         session = self._require_group(session_id)
         self._require_owner(session)
+        if session.is_local_ai_group:
+            raise DomainError("error.group_requires_broker")
         cfg = self._config.broker(session.broker)
         if cfg is None or not cfg.enabled:
             raise DomainError("error.session_readonly", broker=session.broker or "-")
@@ -266,6 +297,8 @@ class MqttGroupService(GroupService, EnvelopeHandler):
     async def invite(self, session_id: int, user_id: int) -> None:
         session = self._require_group(session_id)
         self._require_owner(session)
+        if session.is_local_ai_group:
+            raise DomainError("error.group_requires_broker")
         user = self._users.get(user_id)
         if user is None or user.type != UserType.CONTACT:
             raise DomainError("error.contact_not_found")
@@ -318,6 +351,7 @@ class MqttGroupService(GroupService, EnvelopeHandler):
                                                   GroupRemovedPayload(group_uuid=session.uuid))
             except DomainError as e:
                 logger.error("notify removed member failed: {}", e.error_code)
+            await self._presence.unwatch(removed)
         await self._publish_state(session)
         await self._republish_announcement(session)
         self._chat.add_system_message(session.id, "system.member_removed", name=removed.name if removed else "?")
@@ -327,6 +361,13 @@ class MqttGroupService(GroupService, EnvelopeHandler):
         session = self._require_group(session_id)
         if session.status != SessionStatus.ACTIVE:
             raise DomainError("error.session_inactive")
+        former_humans = self._humans(session)
+        if session.is_local_ai_group:
+            session.status = SessionStatus.DISSOLVED
+            self._sessions.save(session)
+            self._chat.add_system_message(session.id, "system.group_dissolved")
+            self._sink.emit(SessionChanged(session_id=session.id))
+            return
         if session.owner_user_id == self._me.id:
             session.state_version += 1
             self._sessions.save(session)
@@ -339,16 +380,22 @@ class MqttGroupService(GroupService, EnvelopeHandler):
             self._chat.add_system_message(session.id, "system.group_left")
         self._sessions.save(session)
         await self._unsubscribe(session)
+        for user in former_humans:
+            await self._presence.unwatch(user)
         self._sink.emit(SessionChanged(session_id=session.id))
 
     async def publish_announcement(self, session_id: int, content: str) -> None:
         session = self._require_group(session_id)
         self._require_owner(session)
         content = content.strip()
-        envelope = await self._messenger.send_group(session, EnvelopeType.ANNOUNCEMENT,
-                                                    AnnouncementPayload(content=content))
-        session.announcement = content or None
-        session.announcement_at = envelope.sent_at
+        if session.is_local_ai_group:
+            session.announcement = content or None
+            session.announcement_at = utc_now()
+        else:
+            envelope = await self._messenger.send_group(session, EnvelopeType.ANNOUNCEMENT,
+                                                        AnnouncementPayload(content=content))
+            session.announcement = content or None
+            session.announcement_at = envelope.sent_at
         self._sessions.save(session)
         self._chat.add_system_message(session.id, "system.announcement" if content else "system.announcement_cleared",
                                       content=content)
@@ -381,7 +428,8 @@ class MqttGroupService(GroupService, EnvelopeHandler):
         self._sessions.replace_members(session.id, members)
         session.state_version += 1
         self._sessions.save(session)
-        await self._publish_state(session)
+        if not session.is_local_ai_group:
+            await self._publish_state(session)
         self._chat.add_system_message(session.id, key, name=bot.name)
         self._sink.emit(SessionChanged(session_id=session.id))
 
@@ -564,9 +612,12 @@ class MqttGroupService(GroupService, EnvelopeHandler):
         if session is None or not self._is_owner(session, ctx.sender):
             return _rejected("invalid_sender")
         if session.status == SessionStatus.ACTIVE:
+            former_humans = self._humans(session)
             session.status = SessionStatus.LEFT
             self._sessions.save(session)
             await self._unsubscribe(session)
+            for user in former_humans:
+                await self._presence.unwatch(user)
             self._chat.add_system_message(session.id, "system.you_were_removed")
             self._sink.emit(SessionChanged(session_id=session.id))
         return _done()
@@ -612,6 +663,7 @@ class MqttGroupService(GroupService, EnvelopeHandler):
             return _rejected("not_owner")
         if state.state_version <= session.state_version:
             return _done("stale")
+        former_humans = self._humans(session)
         session.name, session.description = state.name, state.description
         session.key_version = max(session.key_version, state.key_version)
         session.state_version = state.state_version
@@ -625,7 +677,13 @@ class MqttGroupService(GroupService, EnvelopeHandler):
         self._sessions.save(session)
         if session.status != SessionStatus.ACTIVE:
             await self._unsubscribe(session)
+            for user in former_humans:
+                await self._presence.unwatch(user)
         else:
+            current_ids = {u.id for u in self._humans(session)}
+            for user in former_humans:
+                if user.id not in current_ids:
+                    await self._presence.unwatch(user)
             await self._watch_members(session)
         self._sink.emit(SessionChanged(session_id=session.id))
         await self._chat.retry_waiting(session.uuid)

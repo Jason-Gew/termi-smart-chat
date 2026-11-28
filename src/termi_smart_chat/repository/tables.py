@@ -95,6 +95,8 @@ session = Table(
     Column("announcement", TEXT),
     Column("announcement_at", UtcDateTimeType),
     Column("last_read_message_id", Integer),
+    Column("pinned", BoolIntType, CheckConstraint("pinned IN (0, 1)"), nullable=False, server_default=text("0")),
+    Column("notify_mode", TEXT, nullable=False, server_default=text("'all'")),
     *_timestamps(),
 )
 Index("uq_session_peer", session.c.type, session.c.peer_user_id, unique=True,

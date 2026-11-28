@@ -332,7 +332,7 @@ async def test_theme_select_preserves_chat_and_restores_after_login(tmp_path, mo
         original_y = scroll.scroll_y
         assert original_y > 0
         user = main.query_one("#user-menu")
-        assert select.region.height == 1 and select.region.right <= user.region.x < user.region.right <= 80
+        assert select.region.height == 1 and user.region.right <= select.region.x < select.region.right <= 80
         assert select.value == app.theme == "terminal-dark"
 
         await pilot.click("#theme-select")
@@ -354,10 +354,9 @@ async def test_theme_select_preserves_chat_and_restores_after_login(tmp_path, mo
         assert main.current.id == session.id
         assert scroll.scroll_y == original_y
         main.header.set_requests(123)
-        user.label = "A long local account name"
         await pilot.resize_terminal(64, 24)
         await pilot.pause()
-        assert select.region.right <= user.region.x < user.region.right <= 64
+        assert user.region.right <= select.region.x < select.region.right <= 64
 
     restarted = TermiChatApp(build_context(svc.ctx.paths.root), services_for)
     async with restarted.run_test(size=(80, 24)) as pilot:
@@ -411,10 +410,20 @@ async def test_sidebar_unread_beside_name_and_section_heights(tmp_path):
         main = app.main_screen
         await main.refresh_lists()
         await pilot.pause()
+        # 默认处于「消息」Tab，校验未读角标紧随名称并在列表宽度内。
+        recent_entry = next(item for item in main.query_one("#recent-list").query(SessionEntry)
+                            if item.data.kind == "contact")
+        assert str(recent_entry.query_one(".entry-name", Label).content) == "Test Bot"
+        assert str(recent_entry.query_one(".unread-badge", Label).content) == "(2)"
+        assert recent_entry.query_one(".unread-badge").region.right <= main.query_one("#recent-list").region.right
+
+        # 切换到「通讯录」Tab，校验三栏高度均分与标题计数。
+        await pilot.click("#tab-contacts")
+        await pilot.pause()
         assert str(main.query_one("#contacts-title", Label).content) == "联系人 [1]"
         assert str(main.query_one("#groups-title", Label).content) == "群聊 [0]"
         assert "(2)" not in str(main.query_one("#contacts-title", Label).content)
-        entry = next(item for item in main.query(SessionEntry) if item.data.kind == "contact")
+        entry = next(item for item in main.query_one("#contact-list").query(SessionEntry) if item.data.kind == "contact")
         assert str(entry.query_one(".entry-name", Label).content) == "Test Bot"
         assert str(entry.query_one(".unread-badge", Label).content) == "(2)"
         row = [child for child in entry.query_one(".entry-row").children]
@@ -423,9 +432,10 @@ async def test_sidebar_unread_beside_name_and_section_heights(tmp_path):
         assert kinds.index("badge") == kinds.index("name") + 1
         assert entry.query_one(".unread-badge").region.right <= main.query_one("#contact-list").region.right
         sidebar = main.query_one("#session-list")
+        tabs = main.query_one("#sidebar-tabs")
         search = main.query_one("#session-search")
         sections = [main.query_one(f"#{name}-section") for name in ("contacts", "groups", "bots")]
         heights = [section.size.height for section in sections]
-        budget = sidebar.content_size.height - search.size.height
+        budget = sidebar.content_size.height - tabs.size.height - search.size.height
         assert max(heights) - min(heights) <= 2
         assert abs(sum(heights) - budget) <= 3

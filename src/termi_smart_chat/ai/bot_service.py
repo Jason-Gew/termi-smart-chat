@@ -174,7 +174,7 @@ class LocalBotService(BotService):
             raise DomainError("ai.invalid_context", max_count=MAX_CONTEXT_MESSAGES)
         self._sink.emit(SessionChanged(session_id=session_id))
 
-    async def chat(self, session_id: int, content: str) -> AsyncIterator[str]:
+    async def chat(self, session_id: int, content: str, reply_to: str | None = None) -> AsyncIterator[str]:
         session = self._sessions.get(session_id)
         if session is None or session.type != SessionType.AI:
             raise DomainError("error.session_not_found")
@@ -189,7 +189,7 @@ class LocalBotService(BotService):
         if not content.strip():
             raise DomainError("error.empty_message")
 
-        trigger = self._new_message(session, self._me.id, content, MessageStatus.SENT)
+        trigger = self._new_message(session, self._me.id, content, MessageStatus.SENT, reply_to=reply_to)
         turns = self._private_turns(session, bot_user, cfg, trigger)
         reply = self._new_message(session, bot_user.id, "", MessageStatus.STREAMING)
         deltas: asyncio.Queue[str | None] = asyncio.Queue()

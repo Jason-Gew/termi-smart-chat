@@ -17,8 +17,8 @@ from termi_smart_chat.model.events import MessageChanged, SessionChanged, Transf
 from termi_smart_chat.model.exception import BrokerRejected, DomainError
 from termi_smart_chat.model.file_transfer import FileTransfer, TransferDirection, TransferStatus
 from termi_smart_chat.model.journal import JournalState, JournalStateType
-from termi_smart_chat.model.message import CLIENT_MAX_PACKET, EnvelopeType, FileAckPayload, FileChunkPayload, \
-    FileCompletePayload, FilePayload, Message, MessageStatus, MessageType
+from termi_smart_chat.model.message import CLIENT_MAX_PACKET, EnvelopeType, FileAckPayload, FileCancelPayload, \
+    FileChunkPayload, FileCompletePayload, FilePayload, Message, MessageStatus, MessageType
 from termi_smart_chat.model.sessions import Session, SessionStatus, SessionType
 from termi_smart_chat.model.user_meta import User, UserType
 from termi_smart_chat.repository.base import FileTransferRepository, MessageRepository, SessionRepository, \
@@ -249,8 +249,13 @@ class MqttFileService(FileService, EnvelopeHandler):
         try:
             await self._publish_offer(state, session)
             await self._pump(state, first_ack=True)
+        except asyncio.CancelledError:
+            if state.transfer.status != TransferStatus.CANCELLED:
+                self._fail_send(state, DomainError("error.file_cancelled"))
+            raise
         except (DomainError, OSError, ValueError) as e:
-            self._fail_send(state, e)
+            if state.transfer.status != TransferStatus.CANCELLED:
+                self._fail_send(state, e)
             raise
         finally:
             if state.pump is asyncio.current_task():
@@ -375,12 +380,59 @@ class MqttFileService(FileService, EnvelopeHandler):
     async def _resume_pump(self, state: _Outgoing) -> None:
         try:
             await self._pump(state, first_ack=False)
+        except asyncio.CancelledError:
+            return
         except (DomainError, OSError, ValueError) as e:
-            self._fail_send(state, e)
+            if state.transfer.status != TransferStatus.CANCELLED:
+                self._fail_send(state, e)
         finally:
             if state.pump is asyncio.current_task():
                 state.pump = None
             self._persist_send(state)
+
+    async def cancel_transfer(self, message_id: int) -> None:
+        transfer = self._transfers.get_by_message(message_id)
+        message = self._messages.get(message_id)
+        if transfer is None or transfer.status not in _OPEN:
+            raise DomainError("error.cannot_cancel_transfer")
+        await self._abort_transfer(transfer, message, notify_peer=True)
+
+    async def cancel_session_transfers(self, session_id: int) -> None:
+        for transfer in self._transfers.list_by_session(session_id):
+            if transfer.status in _OPEN:
+                message = self._messages.get(transfer.message_id)
+                await self._abort_transfer(transfer, message, notify_peer=False)
+
+    async def _abort_transfer(self, transfer: FileTransfer, message: Message | None, *, notify_peer: bool) -> None:
+        if transfer.direction == TransferDirection.SEND:
+            state = self._outgoing.pop(transfer.uuid, None)
+            if state is not None:
+                state.complete = True
+                state.transfer.status = TransferStatus.CANCELLED
+                state.message.status = MessageStatus.FAILED
+                state.updated.set()
+                pump = state.pump
+                if pump is not None and not pump.done() and pump is not asyncio.current_task():
+                    pump.cancel()
+            transfer.status = TransferStatus.CANCELLED
+            if message is not None:
+                message.status = MessageStatus.FAILED
+                self._messages.update(message)
+                self._sink.emit(MessageChanged(message=message, is_new=False))
+        else:
+            recv = self._receiving.pop(transfer.uuid, None)
+            part = recv.part_path if recv is not None else part_path_for(Path(transfer.local_path))
+            await asyncio.to_thread(part.unlink, missing_ok=True)
+            transfer.status = TransferStatus.CANCELLED
+        self._transfers.save(transfer)
+        self._sink.emit(TransferChanged(transfer=transfer))
+        if notify_peer and message is not None:
+            session = self._sessions.get(message.session_id)
+            if session is not None and session.type == SessionType.DIRECT and self._broker.is_connected(session.broker):
+                try:
+                    await self._send(session, EnvelopeType.FILE_CANCEL, FileCancelPayload(file_uuid=transfer.uuid))
+                except (DomainError, OSError, ValueError) as e:
+                    logger.debug("file cancel notify failed: {}", sanitize(e))
 
     def launch_file(self, message_id: int) -> None:
         transfer = self._transfers.get_by_message(message_id)
@@ -399,7 +451,7 @@ class MqttFileService(FileService, EnvelopeHandler):
     def handled_types(self) -> frozenset[EnvelopeType]:
         return frozenset({
             EnvelopeType.FILE, EnvelopeType.FILE_CHUNK,
-            EnvelopeType.FILE_ACK, EnvelopeType.FILE_RESUME, EnvelopeType.FILE_COMPLETE,
+            EnvelopeType.FILE_ACK, EnvelopeType.FILE_RESUME, EnvelopeType.FILE_COMPLETE, EnvelopeType.FILE_CANCEL,
         })
 
     async def handle(self, ctx: InboundContext) -> JournalState:
@@ -413,6 +465,8 @@ class MqttFileService(FileService, EnvelopeHandler):
             return await self._on_chunk(ctx)
         if kind == EnvelopeType.FILE_COMPLETE:
             return await self._on_complete(ctx)
+        if kind == EnvelopeType.FILE_CANCEL:
+            return await self._on_cancel(ctx)
         return await self._on_progress(ctx)
 
     async def _on_file(self, ctx: InboundContext) -> JournalState:
@@ -610,13 +664,26 @@ class MqttFileService(FileService, EnvelopeHandler):
         self._outgoing.pop(payload.file_uuid, None)
         return _completed()
 
+    async def _on_cancel(self, ctx: InboundContext) -> JournalState:
+        payload: FileCancelPayload = ctx.payload  # type: ignore[assignment]
+        transfer = self._transfers.get_by_uuid(payload.file_uuid)
+        if transfer is None:
+            return _completed("unknown_transfer")
+        message = self._messages.get(transfer.message_id)
+        session = self._sessions.get(message.session_id) if message is not None else None
+        if ctx.sender is None or session is None or ctx.sender.id != session.peer_user_id:
+            return _rejected("sender_mismatch")
+        if transfer.status in _OPEN:
+            await self._abort_transfer(transfer, message, notify_peer=False)
+        return _completed("cancelled")
+
     async def _restore(self) -> None:
         for transfer in self._transfers.list_resumable():
             message = self._messages.get(transfer.message_id)
             if message is None:
                 continue
             session = self._sessions.get(message.session_id)
-            if session is None or session.type != SessionType.DIRECT:
+            if session is None or session.type != SessionType.DIRECT or session.status != SessionStatus.ACTIVE:
                 continue
             if transfer.direction == TransferDirection.RECEIVE:
                 recv = self._bind_receive(transfer, message)
@@ -628,7 +695,8 @@ class MqttFileService(FileService, EnvelopeHandler):
     async def _on_broker_connected(self, broker: str) -> None:
         for recv in list(self._receiving.values()):
             session = self._sessions.get(recv.session_id)
-            if session is None or session.broker != broker or recv.transfer.status == TransferStatus.DONE:
+            if (session is None or session.broker != broker or session.status != SessionStatus.ACTIVE
+                    or recv.transfer.status == TransferStatus.DONE):
                 continue
             try:
                 await self._send_progress(recv, resume=True)

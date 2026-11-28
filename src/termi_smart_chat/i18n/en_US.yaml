@@ -20,11 +20,17 @@ login:
 header:
   mqtt: "MQTT {connected}/{enabled}"
   connected: Connected
+  pure_ai_mode: Pure AI Mode
   e2ee: E2EE
   e2ee_verified: E2EE Verified
   e2ee_unverified: E2EE Unverified
+  e2ee_psk_unset: "🔒 PSK Unset"
+  e2ee_psk_wait: "⏳ Handshake Pending · {code}"
+  e2ee_psk_ok: "🔒 E2EE · PSK Confirmed ({code})"
   e2ee_group: "E2EE Group Key v{version}"
+  e2ee_group_ok: "🔒 Group v{version} · PSK Confirmed ({code})"
   local_ai: Local AI
+  local_ai_group: "Local AI Group (No Broker)"
   no_session: No session
   requests: "Requests ({count})"
   lang: "[EN | ZH]"
@@ -41,13 +47,28 @@ menu:
   quit: Quit
   change_password: Change password
   user_menu: Account
+  settings_menu: "Settings & Account · {user}"
+  config_settings: Config settings
+  notification_settings: Terminal alerts
 
 list:
+  tab_messages: Chats
+  tab_contacts: Contacts
   contacts: "Contacts [{count}]"
   groups: "Groups [{count}]"
   bots: "AI Bots [{count}]"
   search_contacts: Search contacts...
   search_groups: Search groups...
+  pin_tag: "Pinned"
+  mention_tag: "[@]"
+  mute_tag: "[Muted]"
+  mentions_only_tag: "[@Only]"
+  pin_session: Pin chat
+  unpin_session: Unpin chat
+  notify_settings: Alert mode
+  notify_all: All alerts
+  notify_mentions: "@Mentions only"
+  notify_mute: Mute all
 
 chat:
   group_counts: "{humans} people, {bots} AI Bots"
@@ -62,6 +83,8 @@ chat:
   empty: Select a contact, group or bot to start chatting.
   open: Open
   resend: Resend
+  cancel_transfer: Cancel
+  cancelled: Cancelled
   failed: Failed
   sending: Sending...
   streaming: Generating...
@@ -70,6 +93,32 @@ chat:
   mention_hint: "Tab to complete: {names}"
   bot_via: "{bot} · {host}"
   notice: Notice
+  action_copy: Copy
+  action_reply: Reply
+  action_delete: Delete
+  message_menu_title: Message actions
+  delete_local_confirm: Delete this message from local history only (does not unsend remotely)? This cannot be undone.
+  replying_to: "Replying to {name}: {preview}"
+  reply_deleted: Original message deleted
+  reply_quote: "↩ {name}: {preview}"
+  open_link_confirm: "Open this external link in your browser? Please verify the URL:\n\n{url}"
+  psk_guide_title: "🔒 Pre-Shared Key (PSK) Required"
+  psk_guide_desc: "Both sides must set the same 32-byte PSK before sending (never put PSK in QR codes or send it over the same Broker)."
+  psk_quick_gen: Generate & Copy Key
+  psk_quick_set: Paste / Enter Key
+  psk_status_unset: "🔒 PSK not set (sending locked)"
+  psk_status_wait: "⏳ PSK set · Check code: {code} · Waiting for handshake"
+  psk_verify_card: Verify code
+  psk_verify_title: "PSK Check Code Verification"
+  psk_verify_body: "Current session PSK check code:\n\n    {code}\n\nCompare this 8-char code with the other side out of band.\nMatching codes confirm identical keys (the code cannot reveal the PSK)."
+  local_ai_group_badge: Local AI Group (No PSK)
+  upgrade_group_broker: Bind Broker & Upgrade to E2EE
+  confirm_send_dropped: "Send the following file(s)?\n{files}"
+  confirm_send_clipboard: "Send clipboard image {name} ({size})?"
+  paste_clipboard_image: Paste clipboard image
+  parent_dir: "↑ Parent dir"
+  choose_file_hint: "Click a file below, or type / drop a local file path:"
+  contact_deleted_readonly: The peer removed you from contacts; this chat is read-only
 
 info:
   reasoning: "Reasoning effort: {effort}"
@@ -110,6 +159,9 @@ info:
   announcement: Edit announcement
   leave: Leave group
   dissolve: Dissolve group
+  delete_contact: Delete contact
+  readd_contact: Re-add contact
+  delete_direct_session: Delete local chat
   add_bot: Add bot
   remove_member: Remove
   bot_permission: Permission
@@ -203,6 +255,9 @@ dialog:
   leave_confirm: "Leave group {name}?"
   dissolve_confirm: "Dissolving {name} makes it read-only for everyone. Continue?"
   remove_confirm: "Remove {name} from the group?"
+  delete_contact_confirm: "Delete contact {name}? A removal notice will be sent to the peer and your local direct chat history will be permanently deleted."
+  readd_contact_confirm: "Send a new contact request to {name}? You will need to set a new PSK once accepted."
+  delete_direct_session_confirm: "Permanently delete this read-only local chat history with {name}?"
   password_title: Change password
   old_password: Current password
   new_password: New password
@@ -212,6 +267,8 @@ notice:
   waiting_expired: A message waiting for a group key has expired.
   request_expired: A pending request has expired.
   contact_accepted: "{name} accepted your contact request."
+  contact_deleted: "Deleted contact {name}."
+  contact_deleted_by_peer: "{name} removed you from contacts."
   join_requested: "Join request sent for {name}."
   bot_requested: "Requested to add {name}; waiting for the owner."
   contact_requested: "Contact request sent to {name}."
@@ -223,6 +280,8 @@ notice:
 
 system:
   group_created: "Group {name} created."
+  local_ai_group_created: "Local AI group {name} created (no Broker/PSK required; bind a Broker before inviting people)."
+  group_bound_broker: "Bound to Broker {broker} and upgraded to E2EE group. Set and confirm a PSK to continue messaging."
   member_joined: "{name} joined the group."
   member_removed: "{name} was removed from the group."
   group_dissolved: The group has been dissolved.
@@ -242,6 +301,9 @@ system:
   psk_pong_sent: Ping received and the key matches. Pong sent.
   psk_pong_failed: Ping received and the key matches, but the Pong could not be sent.
   psk_pong: Pong received. The key is confirmed.
+  contact_deleted_by_peer: "{name} removed you from contacts. Sending is disabled."
+  contact_readded: "Re-established direct chat with {name}. Please set and confirm a new PSK."
+  psk_reset_on_readd: The peer sent a new contact request. The previous PSK was cleared; please set a new PSK.
 
 error:
   broker_unavailable: "Broker {broker} is not connected."
@@ -285,6 +347,7 @@ error:
   invite_broker_unknown: "Add the broker {endpoint} to config.yaml first."
   request_not_found: Request not found.
   contact_not_found: Contact not found.
+  delete_contact_offline: Broker is offline. Connect to the Broker before deleting a contact so the removal notice can be delivered.
   not_owner: Only the group owner can do this.
   send_key_failed: "Could not send the group key to {name}."
   group_full: "A group can have at most {max} members."
@@ -297,6 +360,14 @@ error:
   file_not_ready: The file is not available yet.
   group_file_unsupported: Group chats cannot send files yet. Send it in a direct chat instead.
   file_ack_timeout: The other side did not acknowledge the file, so sending stopped.
+  file_cancelled: File transfer cancelled.
+  cannot_cancel_transfer: This file transfer cannot be cancelled.
+  clipboard_no_image: No image or local file found in the clipboard.
+  link_unsupported: Only http and https external links can be opened.
+  message_not_found: Message not found.
+  group_requires_broker: Local AI groups must be bound to a Broker before inviting real users.
+  group_already_bound: This group is already bound to a Broker.
+  broker_required_for_human: Configure and enable an MQTT Broker before adding real contacts or invites.
   ai_failed: "AI request failed: {reason}"
   ai_busy: The bot is already generating.
   unexpected: "Unexpected error: {error}"
@@ -358,3 +429,54 @@ upgrade:
   clear: "Clear"
   log_status: "Runtime log · {dropped} evicted · F7 hide"
   open_failed: "Could not save/open; saved path if available: {path}"
+
+setup:
+  title: "First-Run Setup Wizard"
+  subtitle: "Choose a mode and enter basic settings. Saved to config/config.yaml before login."
+  mode_pure_ai: "Pure AI Mode (No Broker)"
+  mode_full: "AI + MQTT Encrypted Chat"
+  ai_section: "AI Bot Settings"
+  ai_optional_hint: "Required in Pure AI mode; optional in AI + MQTT mode."
+  broker_section: "MQTT Broker Settings"
+  bot_name: "Bot Name"
+  bot_type: "Protocol"
+  bot_compat: "Compatibility"
+  bot_base_url: "API Base URL"
+  bot_model: "Model ID"
+  bot_api_key: "API Key"
+  broker_name: "Broker Name"
+  broker_host: "Broker Host"
+  broker_port: "Port"
+  broker_transport: "Transport"
+  broker_tls: "Enable TLS"
+  broker_username: "Username (optional)"
+  broker_password: "Password (optional)"
+  save_and_continue: "Save & Continue"
+  quit: "Quit"
+  need_ai_or_broker: "Configure at least one complete AI Bot or MQTT Broker."
+  saved_restart: "Saved to config.yaml. Restart to apply Broker / AI changes."
+  saved_applied: "Settings saved and applied."
+  local_ai_group_option: "Local AI Group (No Broker / PSK)"
+  local_ai_group_hint: "No Broker is enabled; creating a local AI-only group. Configure a Broker before inviting people."
+  need_broker_prompt: "Adding real users requires configuring an MQTT Broker first. Open Config settings now?"
+  upgrade_group_prompt: "This is a local AI-only group. Inviting real users requires binding it to an MQTT Broker and upgrading to an E2EE group (PSK required afterward). Continue?"
+  config_title: "Config Settings (config.yaml)"
+  tab_general: "Alerts & General"
+  tab_brokers: "MQTT Brokers"
+  tab_bots: "AI Bots"
+  notify_mode_label: "Terminal alert mode"
+  notify_mode_none: "Off"
+  notify_mode_bell: "Terminal bell (BEL)"
+  notify_mode_osc: "Terminal notification (OSC)"
+  notify_mode_both: "Bell + Notification"
+  max_file_mb: "Max file size (1–100 MiB)"
+  add_broker: "Add Broker"
+  edit_broker: "Edit Broker"
+  toggle_broker: "Enable / Disable"
+  delete_broker: "Delete Broker"
+  add_bot: "Add AI Bot"
+  edit_bot: "Edit AI Bot"
+  delete_bot: "Delete AI Bot"
+  save_config: "Save Config"
+  mention_notify_body: "{name} mentioned you in a group"
+  new_msg_notify_body: "{count} new message(s) from {name}"

@@ -11,6 +11,7 @@ from termi_smart_chat.ai.bot_service import LocalBotService
 from termi_smart_chat.ai.openai_chat import create_provider
 from termi_smart_chat.repository.ai_repository import SqliteAIRepository
 from termi_smart_chat.config.app_config import PROJECT_ROOT, AppPaths, get_app_paths, load_app_config
+from termi_smart_chat.config.bootstrap import config_needs_setup
 from termi_smart_chat.model.constant import BANNER
 from termi_smart_chat.model.user_meta import User
 from termi_smart_chat.repository.journal_tables import create_journal_engine
@@ -64,14 +65,15 @@ def build_services(ctx: AppContext, me: User, sink: EventSink) -> Services:
     journal = SqliteReceiveJournal(ctx.paths.journal_file, ctx.paths.tmp_dir, me.uuid,
                                    journal_retention(max_expiry))
     messenger = MqttMessenger(me, identity, config, broker, crypto, ctx.keystore)
-    presence = MqttPresenceService(me, config, broker, ctx.users, sink)
+    presence = MqttPresenceService(me, config, broker, ctx.users, ctx.sessions, sink)
     chat = MqttChatService(me, config, ctx.users, ctx.sessions, ctx.messages, crypto, ctx.keystore, broker,
                            journal, messenger, presence, sink, ctx.ids)
-    contacts = MqttContactService(me, config, ctx.users, crypto, messenger, chat, presence, sink, ctx.ids)
-    groups = MqttGroupService(me, config, ctx.users, ctx.sessions, ctx.keystore, crypto, messenger, broker, chat,
-                              contacts, presence, sink, ctx.ids)
     files = MqttFileService(me, config, ctx.paths.file_dir, ctx.users, ctx.sessions, ctx.messages, ctx.transfers,
                             broker, messenger, chat, sink, ctx.ids)
+    contacts = MqttContactService(me, config, ctx.users, ctx.sessions, ctx.keystore, crypto, broker, messenger,
+                                  chat, presence, files, sink, ctx.ids)
+    groups = MqttGroupService(me, config, ctx.users, ctx.sessions, ctx.keystore, crypto, messenger, broker, chat,
+                              contacts, presence, sink, ctx.ids)
     for handler in (contacts, groups, files):
         chat.add_handler(handler)
     provider_factory = partial(create_provider, search_config=config.web_search,
@@ -87,6 +89,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--home", type=Path, default=PROJECT_ROOT,
                         help="root directory containing config/, data/, key/, file/ (default: project root)")
     parser.add_argument("--log", action="store_true", help="show in-app runtime logs (F7)")
+    parser.add_argument("--setup", action="store_true", help="open interactive TUI setup wizard")
     args = parser.parse_args(argv)
     root: Path = args.home.resolve()
     lock = InstanceLock(AppPaths(root).lock_file)
@@ -97,12 +100,69 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{e}", file=sys.stderr)
         return 1
     try:
-        return _run_app(root, args.log)
+        return _run_app(root, args.log, force_setup=args.setup)
     finally:
         lock.release()
 
 
-def _run_app(root: Path, show_log: bool) -> int:
+def _collect_secrets(ctx: AppContext) -> tuple[str, ...]:
+    secrets = [bot.api_key.get_secret_value() for bot in ctx.config.ai.bots]
+    secrets.append(ctx.config.web_search.tavily.api_key.get_secret_value())
+    for broker in ctx.config.brokers:
+        password = broker.password
+        if password is not None:
+            secrets.append(password.get_secret_value())
+    return tuple(secrets)
+
+
+def _is_interactive_tty() -> bool:
+    return bool(getattr(sys.stdin, "isatty", lambda: False)() and getattr(sys.stdout, "isatty", lambda: False)())
+
+
+def _run_app(root: Path, show_log: bool, *, force_setup: bool = False) -> int:
+    paths = AppPaths(root)
+    try:
+        paths.ensure_directories()
+        needs_setup, _ = config_needs_setup(paths.config_file)
+    except YAMLError as e:
+        print(f"config error: {e}", file=sys.stderr)
+        return 2
+    except OSError as e:
+        print(f"startup filesystem error: {e}", file=sys.stderr)
+        return 2
+
+    if force_setup or (needs_setup and _is_interactive_tty()):
+        from termi_smart_chat.tui.app import TermiChatApp
+        from termi_smart_chat.tui.ui_logging import UiLogBuffer
+
+        ui_sink_holder: list[int] = []
+
+        def _after_setup(ctx: AppContext):
+            console_sink = setup_logging()
+            logger.info("{}", BANNER.format(version=__version__))
+            logger.remove(console_sink)
+            apply_console_font(ctx.config.app.font_size)
+            if not show_log:
+                return None
+            buf = UiLogBuffer(secrets=_collect_secrets(ctx))
+            ui_sink_holder.append(buf.install())
+            return buf
+
+        try:
+            app = TermiChatApp(
+                None,
+                setup_root=root,
+                context_builder=build_context,
+                services_builder=build_services,
+                on_context_ready=_after_setup,
+            )
+            app.run()
+        finally:
+            for sink_id in ui_sink_holder:
+                logger.remove(sink_id)
+            logger.complete()
+        return 0
+
     try:
         ctx = build_context(root)
     except (FileNotFoundError, ValueError, YAMLError) as e:
@@ -120,13 +180,7 @@ def _run_app(root: Path, show_log: bool) -> int:
         print(f"startup logging error: {e}", file=sys.stderr)
         return 2
     from termi_smart_chat.tui.ui_logging import UiLogBuffer
-    secrets = [bot.api_key.get_secret_value() for bot in ctx.config.ai.bots]
-    secrets.append(ctx.config.web_search.tavily.api_key.get_secret_value())
-    for broker in ctx.config.brokers:
-        password = broker.password
-        if password is not None:
-            secrets.append(password.get_secret_value())
-    log_buffer = UiLogBuffer(secrets=tuple(secrets)) if show_log else None
+    log_buffer = UiLogBuffer(secrets=_collect_secrets(ctx)) if show_log else None
     ui_sink = log_buffer.install() if log_buffer is not None else None
 
     try:
