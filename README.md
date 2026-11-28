@@ -6,6 +6,8 @@
 
 需要 Python 3.14 和 [uv](https://docs.astral.sh/uv/)。
 
+Windows、macOS 和 Linux 共用以下启动命令。`app.font_size` 只适用于经典 Windows 控制台。Linux 上用默认应用打开文件需要桌面环境和 `xdg-open`。
+
 ```powershell
 uv sync
 # 按 config/config.example.yaml 编辑 config/config.yaml（Broker、AI Bot 的 api_key 都只写在这里）
@@ -14,10 +16,10 @@ uv run termi-smart-chat
 
 首次启动会注册本地用户，密码只用于解锁本机密钥文件，不会写入数据库。
 
-在同一台机器上测试两个用户时，用 `--home` 指定另一个根目录（其中需要有 `config/config.yaml` 和 CA 证书）：
+在同一台机器上测试两个用户时，用 `--home` 指定另一个根目录。该目录需要包含 `config/config.yaml`，以及 `ca_certs` 配置引用的证书文件。
 
 ```powershell
-uv run termi-smart-chat --home D:\tsc-bob
+uv run termi-smart-chat --home ./tsc-bob
 ```
 
 常用快捷键：`Ctrl+N` 新建私聊（导入邀请）、`Ctrl+G` 新建群、`Ctrl+E` 我的邀请二维码、`Ctrl+R` 待处理请求、`Ctrl+U` 发送文件、`F6` 信息栏、`Esc` 停止 AI 生成、`Ctrl+Q` 退出。输入框中 `Enter` 发送，`Shift+Enter` / `Ctrl+J` 换行。
@@ -43,7 +45,7 @@ app:
 
 ```powershell
 uv run termi-smart-chat --log
-uv run termi-smart-chat --home D:\tsc-bob --log
+uv run termi-smart-chat --home ./tsc-bob --log
 ```
 
 `--log` 开启 UI 运行日志，登录后默认显示，`F7` 收起／展开。默认 INFO，可切换 DEBUG、筛选模块或文字、暂停、清空视图和查看详情。缓存最多 2,000 条；清空视图不删除原有文件日志。不开启 `--log` 时不创建 UI 日志缓存。
@@ -51,11 +53,12 @@ uv run termi-smart-chat --home D:\tsc-bob --log
 ## 测试
 
 ```powershell
-uv run pytest -m "not network"   # 离线测试
-uv run pytest                    # 含公共 Broker broker.emqx.io:8883 的联调测试
+uv run pytest tests/unit tests/ai -m "not network"  # 与 CI 同范围
+uv run pytest -m "not network"                     # 所有离线测试，含 TUI
+uv run pytest                                      # 含公共 Broker broker.emqx.io:8883 的联调测试
 ```
 
-AI 相关测试使用本地模拟的 OpenAI 兼容 SSE 服务，不需要真实的 API Key。
+GitHub Actions 在 Windows、macOS 和 Linux 上运行基础及 AI 测试。离线 AI 测试使用模拟响应和本地 OpenAI 兼容 SSE 服务。
 
 ## AI 联网搜索
 

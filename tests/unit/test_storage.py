@@ -7,17 +7,20 @@ from pathlib import Path
 
 import pytest
 
-from termi_smart_chat.model.exception import AuthError
+from termi_smart_chat.model.exception import AuthError, DomainError
 from termi_smart_chat.model.journal import JournalState, JournalStateType
 from termi_smart_chat.model.message import IncomingMessage, Message, MessageStatus, MessageType
 from termi_smart_chat.model.sessions import Session, SessionStatus, SessionType
+from termi_smart_chat.model.user_meta import User, UserType
 from termi_smart_chat.repository.sqlite_repository import SqliteMessageRepository, SqliteSessionRepository, \
     SqliteUserRepository, create_sqlite_engine
 from termi_smart_chat.service.auth_service import LocalAuthService
 from termi_smart_chat.service.encryption import FileKeyStore
 from termi_smart_chat.service.receive_journal import JournalFullError, SqliteReceiveJournal, _record_line
-from termi_smart_chat.util.id_generator import Snowflake, new_message_uuid
+from termi_smart_chat.util.id_generator import Snowflake, new_message_uuid, new_uuid4
 from termi_smart_chat.util.time import format_utc, utc_now
+
+from tests.support import make_client
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -91,6 +94,32 @@ def test_repository_and_auth(tmp_path):
     with pytest.raises(Exception):
         messages.add(m.model_copy(update={"id": 4, "uuid": new_message_uuid(), "sent_at": datetime.now()}))
     engine.dispose()
+
+
+def test_remark_and_unread_repository(tmp_path):
+    svc = make_client(tmp_path, "alice")
+    now = utc_now()
+    user = User(id=svc.ctx.ids.next_id(), uuid=new_uuid4(), type=UserType.CONTACT, name="bob",
+                created_at=now, updated_at=now)
+    svc.ctx.users.save(user)
+    svc.contacts.set_remark(user.id, "  同事  ")
+    assert svc.ctx.users.get(user.id).display_name == "同事"
+    for invalid in ["x\ny", "x\x00", "x" * 65]:
+        with pytest.raises(DomainError):
+            svc.contacts.set_remark(user.id, invalid)
+    svc.contacts.set_remark(user.id, " ")
+    assert svc.ctx.users.get(user.id).display_name == user.name
+
+    session = svc.chat.get_or_create_direct(user)
+    for sender_id, message_type in [(svc.me.id, MessageType.TEXT), (user.id, MessageType.SYSTEM),
+                                    (user.id, MessageType.TEXT)]:
+        message = Message(id=svc.ctx.ids.next_id(), uuid=new_message_uuid(), session_id=session.id,
+                          sender_user_id=sender_id, type=message_type, content="hello", status=MessageStatus.RECEIVED,
+                          sent_at=now, received_at=now, created_at=now, updated_at=now)
+        svc.ctx.messages.add(message)
+    assert svc.chat.unread_count(session.id) == 1
+    svc.chat.mark_read(session.id, message.id)
+    assert svc.chat.unread_count(session.id) == 0
 
 
 def _incoming(payload: bytes = b"{}", received_at=None) -> IncomingMessage:

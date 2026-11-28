@@ -1,8 +1,6 @@
 import base64
 import binascii
 import os
-import subprocess
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +20,7 @@ from termi_smart_chat.model.journal import PendingRequest, PendingType
 from termi_smart_chat.model.sessions import BotPermission
 from termi_smart_chat.service.encryption import psk_check_code
 from termi_smart_chat.tui.format import format_local
+from termi_smart_chat.util.open_path import open_path
 from termi_smart_chat.util.qr import save_qr_png
 from termi_smart_chat.util.time import utc_now
 
@@ -188,13 +187,6 @@ class AIHistoryDialog(SelectDialog):
         self._manage_selected(event.button.id or "")
 
 
-def _open_path(path: Path) -> None:
-    if sys.platform == "win32":
-        os.startfile(path)
-    else:
-        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
-
-
 class InviteDialog(Dialog[None]):
     """先展示完整邀请文本和复制。二维码图片只在按下生成按钮后写入并打开。"""
 
@@ -227,7 +219,7 @@ class InviteDialog(Dialog[None]):
         try:
             path = save_qr_png(self._text, self._save_dir / f"invite-{utc_now().strftime('%Y%m%d%H%M%S%f')}.png")
             self._set_status(t("dialog.saved", path=path))
-            _open_path(path)
+            open_path(path)
         except OSError:
             self._set_status(t("upgrade.open_failed", path=path or "-"))
 

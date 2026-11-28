@@ -4,7 +4,7 @@ from textual.geometry import Offset
 from textual.widgets import Input, Label, TextArea
 
 from termi_smart_chat.i18n import t
-from termi_smart_chat.model.exception import AuthError, DomainError
+from termi_smart_chat.model.exception import DomainError
 from termi_smart_chat.model.sessions import SessionType
 from termi_smart_chat.tui.screens.dialogs import PskDialog, RevealedPskDialog
 from termi_smart_chat.tui.widgets.session_list import SessionEntry
@@ -121,20 +121,3 @@ async def test_detached_sidebar_content_cannot_start_text_selection(tmp_path, mo
         monkeypatch.setattr(main, "get_widget_and_offset_at", lambda *_: (stale, Offset(0, 0)))
         await app.on_event(events.MouseDown(None, 15, 10, 0, 0, 1, False, False, False))
         await pilot.pause()
-
-
-def test_password_verification_does_not_replace_live_keystore(tmp_path):
-    from termi_smart_chat.service.encryption import FileKeyStore
-    store = FileKeyStore(tmp_path)
-    store.create("user", "old-password")
-    store.set_psk("session", b"x" * 32)
-    store.set_psk_confirmed("session", True)
-    data = store._data
-    with pytest.raises(AuthError):
-        store.reveal_psk("session", "wrong-password")
-    assert store.reveal_psk("session", "old-password") == b"x" * 32
-    assert store._data is data and store.psk_confirmed("session")
-    store.change_password("old-password", "new-password")
-    with pytest.raises(AuthError):
-        store.reveal_psk("session", "old-password")
-    assert store.reveal_psk("session", "new-password") == b"x" * 32

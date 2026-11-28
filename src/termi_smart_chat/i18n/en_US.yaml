@@ -292,6 +292,7 @@ error:
   member_not_found: Member not found.
   already_member: You are already a member of this group.
   file_not_found: "File not found: {path}"
+  file_open_failed: "Could not open the file with the system viewer: {path}"
   file_too_large: "File exceeds the {max} MiB limit."
   file_not_ready: The file is not available yet.
   group_file_unsupported: Group chats cannot send files yet. Send it in a direct chat instead.

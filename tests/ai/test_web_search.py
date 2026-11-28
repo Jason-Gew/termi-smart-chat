@@ -438,8 +438,8 @@ async def test_complete_storage_cascade(repo):
 
 
 async def test_search_in_bot_service_keeps_tool_data_out_of_chat(tmp_path):
-    from tests.fake_llm import FakeLLM
-    from tests.test_ai import make_services
+    from tests.ai.fake_llm import FakeLLM
+    from tests.ai.helpers import make_services
     with FakeLLM() as server:
         svc = make_services(tmp_path, server.base_url, {"Fake Bot": "fake"})
         provider, _, _ = make_provider([tool_events(), answer_events()], svc.ctx.ai_contexts)

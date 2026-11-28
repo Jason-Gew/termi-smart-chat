@@ -13,6 +13,7 @@ from termi_smart_chat.model.user_meta import IdentityKeys, Invite, InviteType
 from termi_smart_chat.service.contact_service import INVITE_PREFIX, decode_invite, encode_invite, invite_signing_bytes
 from termi_smart_chat.service.encryption import AesGcmCryptoService
 from termi_smart_chat.util.id_generator import new_uuid4
+from termi_smart_chat.util.qr import read_qr_image, render_qr_text, save_qr_png
 from termi_smart_chat.util.time import utc_now
 from termi_smart_chat.util.topics import inbox_topic
 
@@ -78,3 +79,10 @@ def test_compact_invite_roundtrip_and_legacy():
         decode_invite("not-an-invite")
     with pytest.raises(InviteError):
         decode_invite(encode_invite(contact)[:-4])
+
+
+def test_qr_roundtrip(tmp_path):
+    payload = "tsc://invite/" + "abcdef12345" * 40
+    path = save_qr_png(payload, tmp_path / "invite.png")
+    assert read_qr_image(path) == payload
+    assert render_qr_text(payload).splitlines()[0].strip() == ""

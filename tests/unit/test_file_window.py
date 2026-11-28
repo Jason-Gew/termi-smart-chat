@@ -20,7 +20,8 @@ from termi_smart_chat.repository.sqlite_repository import (
     create_sqlite_engine,
 )
 from termi_smart_chat.service.base import InboundContext
-from termi_smart_chat.service.file_operation import MqttFileService, pack_chunk_bits, unpack_chunk_bits
+from termi_smart_chat.service.file_operation import MqttFileService, pack_chunk_bits, part_path_for, safe_file_name, \
+    unpack_chunk_bits
 from termi_smart_chat.util.id_generator import Snowflake, new_message_uuid, new_uuid4
 from termi_smart_chat.util.time import utc_now
 
@@ -119,6 +120,30 @@ def test_chunk_bits_round_trip():
     bits = pack_chunk_bits({0, 2, 9}, 10)
     assert unpack_chunk_bits(bits, 10) == {0, 2, 9}
     assert unpack_chunk_bits(b"", 4) == set()
+
+
+def test_received_file_names_fit_windows_and_posix(tmp_path):
+    assert safe_file_name("folder/CON.txt") == "_CON.txt"
+    assert safe_file_name("folder\\com1.csv") == "_com1.csv"
+    assert safe_file_name("COM10.csv") == "COM10.csv"
+    name = safe_file_name("文" * 120 + ".txt")
+    assert name.endswith(".txt") and set(name.removesuffix(".txt")) == {"文"}
+    assert len(part_path_for(tmp_path / name).name.encode("utf-8")) <= 255
+
+
+def test_launch_file_handles_missing_viewer(tmp_path, monkeypatch):
+    path = tmp_path / "report.txt"
+    path.touch()
+    files, *_ = _world(tmp_path)
+    transfer = SimpleNamespace(status=TransferStatus.DONE, local_path=str(path))
+    monkeypatch.setattr(files._transfers, "get_by_message", lambda _: transfer)
+
+    def missing_viewer(_path):
+        raise FileNotFoundError("viewer unavailable")
+
+    monkeypatch.setattr("termi_smart_chat.service.file_operation.open_path", missing_viewer)
+    with pytest.raises(DomainError, match="error.file_open_failed"):
+        files.launch_file(1)
 
 
 def test_group_file_types_are_not_accepted_on_the_group_topic():

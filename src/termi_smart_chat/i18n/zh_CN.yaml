@@ -288,6 +288,7 @@ error:
   member_not_found: 成员不存在。
   already_member: 你已经是该群成员。
   file_not_found: "找不到文件：{path}"
+  file_open_failed: "无法用系统查看器打开文件：{path}"
   file_too_large: "文件超过 {max} MiB 上限。"
   file_not_ready: 文件尚未就绪。
   group_file_unsupported: 群聊暂不支持发送文件，请改用点对点发送。

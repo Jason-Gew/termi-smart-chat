@@ -14,8 +14,9 @@ from termi_smart_chat.tui.screens.main import MainScreen
 from termi_smart_chat.tui.widgets.chat_view import Composer, MessageView
 from termi_smart_chat.tui.widgets.session_list import SessionEntry
 
-from tests.fake_llm import FakeLLM
-from tests.test_ai import config_with_bots
+from tests.ai.fake_llm import FakeLLM
+from tests.ai.helpers import config_with_bots
+from tests.support import PUBLIC_BROKER_CONFIG
 
 pytestmark = pytest.mark.network
 
@@ -48,7 +49,8 @@ def make_app(home: Path, config: str) -> TermiChatApp:
 
 async def test_tui_smoke(tmp_path):
     with FakeLLM() as llm:
-        app = make_app(tmp_path / "home", config_with_bots(llm.base_url, {"Fake Bot": "slow"}))
+        config = config_with_bots(llm.base_url, {"Fake Bot": "slow"}, PUBLIC_BROKER_CONFIG)
+        app = make_app(tmp_path / "home", config)
         async with app.run_test(size=(160, 48)) as pilot:
             main = await register(app, pilot)
 

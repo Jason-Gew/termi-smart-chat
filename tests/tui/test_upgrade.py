@@ -9,25 +9,22 @@ from rich.cells import cell_len
 from textual.widgets import Button, Input, Label, OptionList, RichLog, Select, TextArea
 
 from termi_smart_chat import i18n
-from termi_smart_chat.config.app_config import AppSection
 from termi_smart_chat.main import build_context
 from termi_smart_chat.model.events import MessageChanged
-from termi_smart_chat.model.exception import DomainError
 from termi_smart_chat.model.message import Message, MessageStatus, MessageType
 from termi_smart_chat.model.user_meta import UserType
 from termi_smart_chat.tui.app import TermiChatApp
 from termi_smart_chat.tui.screens.main import MainScreen
 from termi_smart_chat.tui.screens.dialogs import InviteDialog
 from termi_smart_chat.tui.theme_loader import REMOVED_THEMES, register_themes
-from termi_smart_chat.tui.ui_logging import UiLogBuffer, redact
+from termi_smart_chat.tui.ui_logging import UiLogBuffer
 from termi_smart_chat.tui.widgets.chat_view import MessageView, Composer
 from termi_smart_chat.tui.widgets.log_panel import LogPanel, LogDetailDialog
-from termi_smart_chat.tui.widgets.session_list import SessionEntry, badge
+from termi_smart_chat.tui.widgets.session_list import SessionEntry
 from termi_smart_chat.util.id_generator import new_uuid4
-from termi_smart_chat.util.qr import render_qr_text, save_qr_png, read_qr_image
+from termi_smart_chat.util.qr import read_qr_image
 from termi_smart_chat.util.time import utc_now
-from termi_smart_chat.tui.widgets.file_name import middle_ellipsis
-from tests.test_ai import make_services
+from tests.ai.helpers import make_services
 
 
 @pytest.fixture(autouse=True)
@@ -58,10 +55,12 @@ def capture(app, name):
     folder = Path(__file__).resolve().parents[2] / "output/tui-upgrade"
     folder.mkdir(parents=True, exist_ok=True)
     app.save_screenshot(name + ".svg", path=folder)
-    if not Path("C:/Windows/Fonts/consola.ttf").is_file():
+    latin_font = Path("C:/Windows/Fonts/consola.ttf")
+    cjk_font = Path("C:/Windows/Fonts/msyh.ttc")
+    if not (latin_font.is_file() and cjk_font.is_file()):
         return
-    font = ImageFont.truetype("C:/Windows/Fonts/consola.ttf", 16)
-    cjk = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 16)
+    font = ImageFont.truetype(latin_font, 16)
+    cjk = ImageFont.truetype(cjk_font, 16)
     img = Image.new("RGB", (app.size.width * 10, app.size.height * 22))
     draw = ImageDraw.Draw(img)
     for y, strip in enumerate(app.screen._compositor.render_strips()):
@@ -107,48 +106,6 @@ def message(svc, session, text="hello", sender=None, status=MessageStatus.RECEIV
     return m
 
 
-def test_badges_widths_and_redaction():
-    assert [badge(n) for n in [0, 1, 99, 100]] == ["", "(1)", "(99)", "(99+)"]
-    assert AppSection(sidebar_left_width=26).sidebar_left_width == 26
-    with pytest.raises(Exception):
-        AppSection(sidebar_left_width=61)
-    text = redact("Bearer abc token=secret https://user:pass@example.com/path?key=123\x1b[31m")
-    assert all(s not in text for s in ["abc", "secret", "user:pass", "key=123", "\x1b"])
-    assert 'secret value' not in redact('"api_key": "secret value"')
-    assert middle_ellipsis("很长的中文文件名example.png", 14).endswith(".png")
-
-
-def test_bounded_logs():
-    buffer = UiLogBuffer()
-    for n in range(10000):
-        buffer.sink(SimpleNamespace(record={"name": "termi_smart_chat.test", "time": utc_now(),
-                     "level": SimpleNamespace(no=20, name="INFO"), "message": f"entry {n}"}))
-    assert buffer.dropped == 8000
-    assert len(buffer.read(0, 10000)) == 2000
-    assert len(buffer.read(0)) == 100
-
-
-def test_remark_and_unread_repository(tmp_path):
-    _, svc = setup(tmp_path)
-    user = svc.ctx.users.get(svc.bots.open_private("Test Bot").peer_user_id)
-    user.type = UserType.CONTACT
-    svc.ctx.users.save(user)
-    svc.contacts.set_remark(user.id, "  同事  ")
-    assert svc.ctx.users.get(user.id).display_name == "同事"
-    for invalid in ["x\ny", "x\x00", "x" * 65]:
-        with pytest.raises(DomainError):
-            svc.contacts.set_remark(user.id, invalid)
-    svc.contacts.set_remark(user.id, " ")
-    assert svc.ctx.users.get(user.id).display_name == user.name
-    session = svc.chat.get_or_create_direct(user)
-    message(svc, session, sender=svc.me.id)
-    message(svc, session, kind=MessageType.SYSTEM)
-    incoming = message(svc, session)
-    assert svc.chat.unread_count(session.id) == 1
-    svc.chat.mark_read(session.id, incoming.id)
-    assert svc.chat.unread_count(session.id) == 0
-
-
 @pytest.mark.parametrize("size", [(80, 24), (120, 40), (160, 50)])
 async def test_layout_logs_and_qr(tmp_path, size):
     app, svc = setup(tmp_path, logs=True)
@@ -182,7 +139,7 @@ async def test_layout_logs_and_qr(tmp_path, size):
         main.action_toggle_info()
         await pilot.pause()
         assert main.has_class("-info-hidden")
-        invite = svc.contacts.export_invite("emqx-public")
+        invite = svc.contacts.export_invite("local")
         app.push_screen(InviteDialog("Invite", invite, tmp_path))
         await pilot.pause()
         await pilot.pause()
@@ -267,13 +224,6 @@ async def test_read_cursor_and_stream_follow(tmp_path):
         scroll.scroll_end(animate=False)
         await pilot.pause(0.4)
         assert svc.chat.unread_count(session.id) == 0
-
-
-def test_qr_roundtrip(tmp_path):
-    payload = "tsc://invite/" + "abcdef12345" * 40
-    path = save_qr_png(payload, tmp_path / "invite.png")
-    assert read_qr_image(path) == payload
-    assert render_qr_text(payload).splitlines()[0].strip() == ""
 
 
 async def test_social_grouping_width_and_resize(tmp_path):

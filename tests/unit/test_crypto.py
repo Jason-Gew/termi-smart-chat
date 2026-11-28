@@ -3,12 +3,28 @@ import os
 
 import pytest
 
-from termi_smart_chat.model.exception import CryptoError
+from termi_smart_chat.model.exception import AuthError, CryptoError
 from termi_smart_chat.model.message import Envelope, EnvelopeHeader, EnvelopeType, TextPayload
 from termi_smart_chat.service.encryption import AesGcmCryptoService, FileKeyStore, psk_check_code
 from termi_smart_chat.util.id_generator import new_message_uuid
 from termi_smart_chat.util.time import utc_now
 from termi_smart_chat.util.topics import direct_session_uuid
+
+
+def test_password_verification_does_not_replace_live_keystore(tmp_path):
+    store = FileKeyStore(tmp_path)
+    store.create("user", "old-password")
+    store.set_psk("session", b"x" * 32)
+    store.set_psk_confirmed("session", True)
+    data = store._data
+    with pytest.raises(AuthError):
+        store.reveal_psk("session", "wrong-password")
+    assert store.reveal_psk("session", "old-password") == b"x" * 32
+    assert store._data is data and store.psk_confirmed("session")
+    store.change_password("old-password", "new-password")
+    with pytest.raises(AuthError):
+        store.reveal_psk("session", "old-password")
+    assert store.reveal_psk("session", "new-password") == b"x" * 32
 
 
 def _identity(tmp_path, name):
