@@ -1,10 +1,15 @@
-"""界面样式：Python 中不写内联 CSS，tcss 只使用主题变量。"""
 import re
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "termi_smart_chat"
 COLOR_NAMES = ("red", "green", "blue", "white", "black", "yellow", "cyan", "magenta", "gray", "grey", "orange",
                "purple", "pink", "ansi_")
+
+
+def test_no_kind_field_in_models():
+    offenders = [str(p.relative_to(SRC)) for p in (SRC / "model").rglob("*.py")
+                 if re.search(r"^\s+kind\s*:", p.read_text(encoding="utf-8"), re.MULTILINE)]
+    assert offenders == []
 
 
 def test_no_inline_css_in_python():

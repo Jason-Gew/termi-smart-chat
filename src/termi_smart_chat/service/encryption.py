@@ -147,6 +147,17 @@ class FileKeyStore(KeyStore):
     def get_psk(self, session_uuid: str) -> bytes | None:
         return self._require().psk.get(session_uuid)
 
+    def reveal_psk(self, session_uuid: str, password: str) -> bytes | None:
+        with self._lock:
+            data = self._require()
+            stored = KeyStoreFile.model_validate_json(self._path(self._user_uuid).read_bytes())
+            key = _derive(password, stored.kdf)
+            try:
+                AESGCM(key).decrypt(stored.nonce, stored.ciphertext, self._user_uuid.encode())
+            except InvalidTag:
+                raise AuthError("error.wrong_password") from None
+            return data.psk.get(session_uuid)
+
     def set_psk(self, session_uuid: str, psk: bytes | None) -> None:
         if psk is not None and len(psk) != 32:
             raise ValueError("psk must be 32 bytes")

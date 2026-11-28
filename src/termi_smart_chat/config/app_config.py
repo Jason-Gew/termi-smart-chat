@@ -3,10 +3,12 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict, YamlConfigSettingsSource
+from yaml import safe_load
 
 from termi_smart_chat.config.llm_config import AIConfig
+from termi_smart_chat.config.ai_tool_config import WebSearchConfig
 from termi_smart_chat.config.mqtt_config import BrokerConfig
+from termi_smart_chat.config.bootstrap import create_default_config, placeholder_paths
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
@@ -40,8 +42,12 @@ class AppPaths:
     root: Path
 
     @property
+    def config_dir(self) -> Path:
+        return self.root / "config"
+
+    @property
     def config_file(self) -> Path:
-        return self.root / "config" / "config.yaml"
+        return self.config_dir / "config.yaml"
 
     @property
     def user_theme_dir(self) -> Path:
@@ -79,30 +85,22 @@ class AppPaths:
         path = Path(value)
         return path if path.is_absolute() else self.root / path
 
+    def ensure_directories(self) -> None:
+        """补齐运行目录；密钥由注册流程创建。"""
+        for directory in (self.config_dir, self.data_dir, self.key_dir, self.file_dir, self.tmp_dir):
+            directory.mkdir(parents=True, exist_ok=True)
 
-_yaml_file: Path | None = None
 
-
-class AppConfig(BaseSettings):
+class AppConfig(BaseModel):
     """顶层未识别的段落会被忽略，便于在同一文件里放尚未实现的配置。"""
 
-    model_config = SettingsConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore")
 
     app: AppSection = AppSection()
     presence: PresenceConfig = PresenceConfig()
     brokers: list[BrokerConfig]
     ai: AIConfig = AIConfig()
-
-    @classmethod
-    def settings_customise_sources(
-        cls,
-        settings_cls: type[BaseSettings],
-        init_settings: PydanticBaseSettingsSource,
-        env_settings: PydanticBaseSettingsSource,
-        dotenv_settings: PydanticBaseSettingsSource,
-        file_secret_settings: PydanticBaseSettingsSource,
-    ) -> tuple[PydanticBaseSettingsSource, ...]:
-        return (YamlConfigSettingsSource(settings_cls, yaml_file=_yaml_file, yaml_file_encoding="utf-8"),)
+    web_search: WebSearchConfig = WebSearchConfig()
 
     @model_validator(mode="after")
     def _check(self) -> "AppConfig":
@@ -135,12 +133,20 @@ _paths: AppPaths | None = None
 
 def load_app_config(root: Path = PROJECT_ROOT) -> AppConfig:
     """读取并校验 config/config.yaml；相对路径按 root 解析为绝对路径。"""
-    global _yaml_file, _config, _paths
+    global _config, _paths
     paths = AppPaths(root.resolve())
+    paths.ensure_directories()
+    created = create_default_config(paths.config_file)
     if not paths.config_file.is_file() or paths.config_file.stat().st_size == 0:
         raise FileNotFoundError(f"config file missing or empty: {paths.config_file}")
-    _yaml_file = paths.config_file
-    config = AppConfig()
+    with paths.config_file.open(encoding="utf-8") as config_file:
+        raw_config = safe_load(config_file)
+    missing = placeholder_paths(raw_config)
+    if missing:
+        status = "已创建默认配置" if created else "配置尚未填写完成"
+        fields = "\n".join(f"  - {field}" for field in missing)
+        raise ValueError(f"{status}: {paths.config_file}\n请填写以下必填项后重新启动：\n{fields}")
+    config = AppConfig.model_validate(raw_config)
     config.app.log_dir = str(paths.resolve(config.app.log_dir))
     for broker in config.brokers:
         if broker.ca_certs:

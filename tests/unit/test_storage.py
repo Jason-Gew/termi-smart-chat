@@ -1,39 +1,73 @@
 """用户、会话、消息和接收日志的存储与查询。"""
 import base64
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from termi_smart_chat.model.exception import AuthError
+from termi_smart_chat.model.exception import AuthError, DomainError
 from termi_smart_chat.model.journal import JournalState, JournalStateType
 from termi_smart_chat.model.message import IncomingMessage, Message, MessageStatus, MessageType
 from termi_smart_chat.model.sessions import Session, SessionStatus, SessionType
+from termi_smart_chat.model.user_meta import User, UserType
 from termi_smart_chat.repository.sqlite_repository import SqliteMessageRepository, SqliteSessionRepository, \
     SqliteUserRepository, create_sqlite_engine
 from termi_smart_chat.service.auth_service import LocalAuthService
 from termi_smart_chat.service.encryption import FileKeyStore
 from termi_smart_chat.service.receive_journal import JournalFullError, SqliteReceiveJournal, _record_line
-from termi_smart_chat.util.id_generator import Snowflake, new_message_uuid
+from termi_smart_chat.util.id_generator import Snowflake, new_message_uuid, new_uuid4
 from termi_smart_chat.util.time import format_utc, utc_now
+
+from tests.support import make_client
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _ddl_columns(sql: str) -> dict[str, list[str]]:
-    conn = sqlite3.connect(":memory:")
-    conn.executescript(sql)
-    tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
-    return {t: [r[1] for r in conn.execute(f"PRAGMA table_info({t})")] for t in tables}
+def _table_schema(conn, table):
+    def normalize(sql):
+        return "".join((sql or "").split()).strip("()").replace('"', '')
+
+    # INTEGER PRIMARY KEY is non-null in practice even when NOT NULL is omitted.
+    columns = [(r[1], r[2], bool(r[3] or r[5]), normalize(r[4]), r[5])
+               for r in conn.execute(f"PRAGMA table_info({table})")]
+    foreign_keys = sorted(r[2:] for r in conn.execute(f"PRAGMA foreign_key_list({table})"))
+    indexes = []
+    for index in conn.execute(f"PRAGMA index_list({table})"):
+        name = index[1]
+        columns_in_index = tuple(r[2] for r in conn.execute(f"PRAGMA index_info('{name}')"))
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (name,)).fetchone()[0]
+        indexes.append((index[2], columns_in_index, normalize(sql)))
+    return columns, foreign_keys, sorted(indexes)
+
+
+def _ddl_schema(sql):
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.executescript(sql)
+        tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        return {t: _table_schema(conn, t) for t in tables}
 
 
 def test_tables_match_ddl(tmp_path):
     engine = create_sqlite_engine(tmp_path / "chat.db")
-    expected = _ddl_columns((ROOT / "doc" / "tables.sql").read_text(encoding="utf-8"))
+    expected = _ddl_schema((ROOT / "doc" / "tables.sql").read_text(encoding="utf-8"))
     conn = sqlite3.connect(tmp_path / "chat.db")
-    actual = {t: [r[1] for r in conn.execute(f"PRAGMA table_info({t})")] for t in expected}
+    from termi_smart_chat.repository.journal_tables import create_journal_engine
+    journal = create_journal_engine(tmp_path / "journal.db")
+    journal_conn = sqlite3.connect(tmp_path / "journal.db")
+    chat_tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    journal_tables = {r[0] for r in journal_conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert chat_tables == expected.keys() - {"receive_journal"}
+    assert journal_tables == {"receive_journal"}
+    actual = {t: _table_schema(journal_conn if t == "receive_journal" else conn, t) for t in expected}
     assert actual == expected
+    assert conn.execute("PRAGMA user_version").fetchone() == (2,)
+    assert journal_conn.execute("PRAGMA user_version").fetchone() == (1,)
+    assert not (tmp_path / "backups").exists()
+    conn.close()
+    journal_conn.close()
+    journal.dispose()
     engine.dispose()
 
 
@@ -83,6 +117,32 @@ def test_repository_and_auth(tmp_path):
     engine.dispose()
 
 
+def test_remark_and_unread_repository(tmp_path):
+    svc = make_client(tmp_path, "alice")
+    now = utc_now()
+    user = User(id=svc.ctx.ids.next_id(), uuid=new_uuid4(), type=UserType.CONTACT, name="bob",
+                created_at=now, updated_at=now)
+    svc.ctx.users.save(user)
+    svc.contacts.set_remark(user.id, "  同事  ")
+    assert svc.ctx.users.get(user.id).display_name == "同事"
+    for invalid in ["x\ny", "x\x00", "x" * 65]:
+        with pytest.raises(DomainError):
+            svc.contacts.set_remark(user.id, invalid)
+    svc.contacts.set_remark(user.id, " ")
+    assert svc.ctx.users.get(user.id).display_name == user.name
+
+    session = svc.chat.get_or_create_direct(user)
+    for sender_id, message_type in [(svc.me.id, MessageType.TEXT), (user.id, MessageType.SYSTEM),
+                                    (user.id, MessageType.TEXT)]:
+        message = Message(id=svc.ctx.ids.next_id(), uuid=new_message_uuid(), session_id=session.id,
+                          sender_user_id=sender_id, type=message_type, content="hello", status=MessageStatus.RECEIVED,
+                          sent_at=now, received_at=now, created_at=now, updated_at=now)
+        svc.ctx.messages.add(message)
+    assert svc.chat.unread_count(session.id) == 1
+    svc.chat.mark_read(session.id, message.id)
+    assert svc.chat.unread_count(session.id) == 0
+
+
 def _incoming(payload: bytes = b"{}", received_at=None) -> IncomingMessage:
     return IncomingMessage(broker="b", endpoint="h:1", generation=1, mid=5, qos=1, topic="t", payload=payload,
                            retain=False, received_at=received_at or utc_now())
@@ -101,11 +161,17 @@ async def test_journal_write_recover(tmp_path):
     assert jid != jid2 and jid.isdigit() and jid2.isdigit()
     await j.append_state(jid2, JournalState(type=JournalStateType.COMPLETED))
     await j.close()
+    with closing(sqlite3.connect(tmp_path / "journal.db")) as conn:
+        conn.execute("PRAGMA user_version=0")
 
     j2 = _journal(tmp_path)
     entries = [e async for e in j2.recover()]
     assert [e.journal_id for e in entries] == [jid]
     assert entries[0].incoming.recovered and entries[0].incoming.payload == b"{}"
+    backup, = (tmp_path / "backups").glob("journal-*.db")
+    with closing(sqlite3.connect(backup)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (0,)
+        assert conn.execute("SELECT payload FROM receive_journal WHERE id=?", (jid,)).fetchone() == (b"{}",)
     await j2.append_state(jid, JournalState(type=JournalStateType.WAITING_KEY, group_uuid="g", key_version=2))
     await j2.close()
     j3 = _journal(tmp_path)

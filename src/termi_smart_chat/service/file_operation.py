@@ -2,10 +2,9 @@ import asyncio
 import hashlib
 import math
 import mimetypes
+import ntpath
 import os
 import re
-import subprocess
-import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -28,6 +27,7 @@ from termi_smart_chat.service.base import QUOTA_EXCEEDED, BrokerManager, ChatSer
     FileService, InboundContext, Messenger
 from termi_smart_chat.util.id_generator import Snowflake, new_message_uuid, new_uuid4
 from termi_smart_chat.util.logging import sanitize
+from termi_smart_chat.util.open_path import open_path
 from termi_smart_chat.util.time import utc_now
 
 MAX_CHUNK = 256 * 1024
@@ -39,6 +39,7 @@ RECEIVE_TIMEOUT = timedelta(seconds=120)
 FIRST_ACK_TIMEOUT = 30.0
 ACK_IDLE_TIMEOUT = 30.0
 UNSAFE_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
+_MAX_FILE_NAME_BYTES = 240  # 为临时文件的 .part 后缀留出空间。
 _OPEN = frozenset({TransferStatus.SENDING, TransferStatus.RECEIVING, TransferStatus.STALLED})
 
 
@@ -47,10 +48,13 @@ def safe_file_name(name: str) -> str:
     base = UNSAFE_CHARS.sub("_", base).strip(" .")
     if not base:
         base = "file"
-    if len(base) > 120:
+    if len(base) > 120 or len(base.encode("utf-8")) > _MAX_FILE_NAME_BYTES:
         stem, dot, ext = base.rpartition(".")
-        base = (stem[:120 - len(ext) - 1] + "." + ext) if dot and len(ext) < 20 else base[:120]
-    return base
+        suffix = dot + ext if dot and len(ext) < 20 else ""
+        stem = (stem if suffix else base)[:120 - len(suffix)]
+        byte_limit = _MAX_FILE_NAME_BYTES - len(suffix.encode("utf-8"))
+        base = (stem.encode("utf-8")[:byte_limit].decode("utf-8", errors="ignore") + suffix).rstrip(" .")
+    return "_" + base if ntpath.isreserved(base) else base
 
 
 def chunk_size_for(max_packet: int) -> int:
@@ -385,12 +389,10 @@ class MqttFileService(FileService, EnvelopeHandler):
         path = Path(transfer.local_path)
         if not path.is_file():
             raise DomainError("error.file_not_found", path=path)
-        if sys.platform == "win32":
-            os.startfile(path)  # noqa: S606 - opens with the user's associated viewer
-        elif sys.platform == "darwin":
-            subprocess.Popen(["open", str(path)])
-        else:
-            subprocess.Popen(["xdg-open", str(path)])
+        try:
+            open_path(path)
+        except OSError as e:
+            raise DomainError("error.file_open_failed", path=path) from e
 
     # ---------------------------------------------------------------- receive
 

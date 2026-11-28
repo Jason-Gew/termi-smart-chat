@@ -1,10 +1,12 @@
 """接收 WAL 的表。独立于 chat.db，不进入业务库的 MetaData。"""
 
+from functools import partial
 from pathlib import Path
 
 from sqlalchemy import BLOB, TEXT, Column, Index, Integer, MetaData, Table, create_engine, event
 from sqlalchemy.engine import Engine
 
+from termi_smart_chat.repository.migrations import initialize_schema, upgrade_v1
 from termi_smart_chat.repository.tables import BoolIntType, UtcDateTimeType
 
 metadata = MetaData()
@@ -31,7 +33,6 @@ receive_journal = Table(
 
 def create_journal_engine(db_file: Path) -> Engine:
     """journal.db：WAL，且 synchronous=FULL，提交返回即表示已刷盘。"""
-    db_file.parent.mkdir(parents=True, exist_ok=True)
     engine = create_engine(
         f"sqlite+pysqlite:///{db_file.as_posix()}",
         connect_args={"check_same_thread": False},
@@ -40,10 +41,9 @@ def create_journal_engine(db_file: Path) -> Engine:
     @event.listens_for(engine, "connect")
     def _pragmas(dbapi_conn, _record) -> None:
         cur = dbapi_conn.cursor()
-        cur.execute("PRAGMA journal_mode=WAL")
         cur.execute("PRAGMA synchronous=FULL")
         cur.execute("PRAGMA busy_timeout=5000")
         cur.close()
 
-    metadata.create_all(engine)
+    initialize_schema(engine, db_file, metadata, (partial(upgrade_v1, metadata=metadata),))
     return engine

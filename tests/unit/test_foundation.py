@@ -1,6 +1,7 @@
 import re
 import sys
 from datetime import datetime
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -10,6 +11,7 @@ from termi_smart_chat.config.app_config import AppSection
 from termi_smart_chat.i18n import load
 from termi_smart_chat.model.exception import CryptoError, DomainError
 from termi_smart_chat.service.encryption import AesGcmCryptoService, FileKeyStore
+from termi_smart_chat.util import open_path
 from termi_smart_chat.util.console_font import apply_console_font
 from termi_smart_chat.util.id_generator import Snowflake, new_message_uuid, new_uuid4
 from termi_smart_chat.util.time import format_utc, parse_utc, utc_now
@@ -94,3 +96,22 @@ def test_font_size_config_and_apply():
         assert calls == [20]
     else:
         assert calls == []
+
+
+@pytest.mark.parametrize("platform,command", [("win32", None), ("darwin", "open"), ("linux", "xdg-open")])
+def test_open_path_uses_platform_viewer(tmp_path, monkeypatch, platform, command):
+    path = tmp_path / "invite image.png"
+    startfile = mock.Mock()
+    popen = mock.Mock()
+    monkeypatch.setattr(open_path, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(open_path, "os", SimpleNamespace(startfile=startfile))
+    monkeypatch.setattr(open_path, "subprocess", SimpleNamespace(Popen=popen))
+
+    open_path.open_path(path)
+
+    if command is None:
+        startfile.assert_called_once_with(path)
+        popen.assert_not_called()
+    else:
+        popen.assert_called_once_with([command, str(path)])
+        startfile.assert_not_called()

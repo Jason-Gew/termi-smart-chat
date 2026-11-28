@@ -1,13 +1,20 @@
 import argparse
 import sys
+from functools import partial
 from pathlib import Path
 
 from loguru import logger
+from yaml import YAMLError
 
+from termi_smart_chat import __version__
 from termi_smart_chat.ai.bot_service import LocalBotService
-from termi_smart_chat.config.app_config import PROJECT_ROOT, get_app_paths, load_app_config
+from termi_smart_chat.ai.openai_chat import create_provider
+from termi_smart_chat.repository.ai_repository import SqliteAIRepository
+from termi_smart_chat.config.app_config import PROJECT_ROOT, AppPaths, get_app_paths, load_app_config
 from termi_smart_chat.model.constant import BANNER
 from termi_smart_chat.model.user_meta import User
+from termi_smart_chat.repository.journal_tables import create_journal_engine
+from termi_smart_chat.repository.migrations import SchemaMigrationError
 from termi_smart_chat.repository.sqlite_repository import (
     SqliteFileTransferRepository, SqliteMessageRepository, SqliteSessionRepository, SqliteUserRepository,
     create_sqlite_engine,
@@ -33,14 +40,18 @@ from termi_smart_chat.util.logging import setup_logging
 def build_context(root: Path) -> AppContext:
     config = load_app_config(root)
     paths = get_app_paths()
+    create_journal_engine(paths.journal_file).dispose()
     engine = create_sqlite_engine(paths.db_file)
     users = SqliteUserRepository(engine)
     keystore = FileKeyStore(paths.key_dir)
     ids = Snowflake(0)
+    ai_repository = SqliteAIRepository(engine, ids)
+
     return AppContext(
         config=config, paths=paths, ids=ids, users=users, sessions=SqliteSessionRepository(engine),
         messages=SqliteMessageRepository(engine), transfers=SqliteFileTransferRepository(engine),
         keystore=keystore, auth=LocalAuthService(users, keystore, ids),
+        ai_contexts=ai_repository, ai_calls=ai_repository,
     )
 
 
@@ -63,7 +74,10 @@ def build_services(ctx: AppContext, me: User, sink: EventSink) -> Services:
                             broker, messenger, chat, sink, ctx.ids)
     for handler in (contacts, groups, files):
         chat.add_handler(handler)
-    bots = LocalBotService(me, config, ctx.users, ctx.sessions, ctx.messages, chat, groups, sink, ctx.ids)
+    provider_factory = partial(create_provider, search_config=config.web_search,
+                               contexts=ctx.ai_contexts, calls=ctx.ai_calls)
+    bots = LocalBotService(me, config, ctx.users, ctx.sessions, ctx.messages, chat, groups, sink, ctx.ids,
+                          provider_factory=provider_factory)
     return Services(ctx=ctx, me=me, identity=identity, sink=sink, broker=broker, journal=journal, crypto=crypto,
                     presence=presence, chat=chat, contacts=contacts, groups=groups, files=files, bots=bots)
 
@@ -75,41 +89,60 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--log", action="store_true", help="show in-app runtime logs (F7)")
     args = parser.parse_args(argv)
     root: Path = args.home.resolve()
+    lock = InstanceLock(AppPaths(root).lock_file)
+
+    try:
+        lock.acquire()
+    except (InstanceLockError, OSError) as e:
+        print(f"{e}", file=sys.stderr)
+        return 1
+    try:
+        return _run_app(root, args.log)
+    finally:
+        lock.release()
+
+
+def _run_app(root: Path, show_log: bool) -> int:
     try:
         ctx = build_context(root)
-    except (FileNotFoundError, ValueError) as e:
+    except (FileNotFoundError, ValueError, YAMLError) as e:
         print(f"config error: {e}", file=sys.stderr)
         return 2
-    console_sink = setup_logging()
+    except SchemaMigrationError as e:
+        print(f"database migration error: {e}", file=sys.stderr)
+        return 2
+    except OSError as e:
+        print(f"startup filesystem error: {e}", file=sys.stderr)
+        return 2
+    try:
+        console_sink = setup_logging()
+    except OSError as e:
+        print(f"startup logging error: {e}", file=sys.stderr)
+        return 2
     from termi_smart_chat.tui.ui_logging import UiLogBuffer
     secrets = [bot.api_key.get_secret_value() for bot in ctx.config.ai.bots]
+    secrets.append(ctx.config.web_search.tavily.api_key.get_secret_value())
     for broker in ctx.config.brokers:
         password = broker.password
         if password is not None:
             secrets.append(password.get_secret_value())
-    log_buffer = UiLogBuffer(secrets=tuple(secrets)) if args.log else None
+    log_buffer = UiLogBuffer(secrets=tuple(secrets)) if show_log else None
     ui_sink = log_buffer.install() if log_buffer is not None else None
-    lock = InstanceLock(ctx.paths.lock_file)
-    try:
-        lock.acquire()
-    except InstanceLockError as e:
-        logger.error("{}", e)
-        if ui_sink is not None:
-            logger.remove(ui_sink)
-        return 1
+
     try:
         apply_console_font(ctx.config.app.font_size)
         from termi_smart_chat.tui.app import TermiChatApp
 
-        logger.info("{}", BANNER)
+        logger.info("{}", BANNER.format(version=__version__))
         logger.remove(console_sink)
         app = TermiChatApp(ctx, lambda me, sink: build_services(ctx, me, sink), log_buffer=log_buffer)
         app.run()
+
     finally:
         if ui_sink is not None:
             logger.remove(ui_sink)
         logger.complete()
-        lock.release()
+
     return 0
 
 

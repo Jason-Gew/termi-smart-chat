@@ -28,6 +28,7 @@ header:
   no_session: No session
   requests: "Requests ({count})"
   lang: "[EN | ZH]"
+  theme: Choose theme
 
 menu:
   new_chat: New Chat
@@ -38,7 +39,6 @@ menu:
   requests: Requests
   info: Info
   quit: Quit
-  theme: Theme
   change_password: Change password
   user_menu: Account
 
@@ -50,6 +50,7 @@ list:
   search_groups: Search groups...
 
 chat:
+  group_counts: "{humans} people, {bots} AI Bots"
   placeholder: Type a message (Enter send, Shift+Enter / Ctrl+J newline)
   need_key: Set a key before you can send
   send: Send
@@ -71,6 +72,9 @@ chat:
   notice: Notice
 
 info:
+  reasoning: "Reasoning effort: {effort}"
+  collapse: "Collapse Info"
+  expand: "Expand Info"
   group_info: Group Info
   contact_info: Contact
   bot_info: AI Bot
@@ -131,6 +135,9 @@ presence:
   days_ago: "{n} d ago"
 
 dialog:
+  psk_view: "View key"
+  psk_verify: "Verify password to view key"
+  login_password: "Login password"
   ok: OK
   cancel: Cancel
   close: Close
@@ -200,7 +207,6 @@ dialog:
   old_password: Current password
   new_password: New password
   password_changed: Password changed
-  theme_title: Choose theme
 
 notice:
   waiting_expired: A message waiting for a group key has expired.
@@ -286,6 +292,7 @@ error:
   member_not_found: Member not found.
   already_member: You are already a member of this group.
   file_not_found: "File not found: {path}"
+  file_open_failed: "Could not open the file with the system viewer: {path}"
   file_too_large: "File exceeds the {max} MiB limit."
   file_not_ready: The file is not available yet.
   group_file_unsupported: Group chats cannot send files yet. Send it in a direct chat instead.
@@ -297,7 +304,31 @@ error:
   ai_interrupted: connection interrupted
 
 ai:
+  history_hint: "Double-click / Enter to open · Del to delete"
+  rename: "Rename"
+  delete: "Delete"
+  title: "Conversation title"
+  invalid_title: "Conversation title cannot be empty"
+  delete_confirm: "Delete conversation \"{name}\" and all its messages and search history? This cannot be undone."
+  new_chat: "New chat"
+  history: "History"
+  reasoning: "Reasoning"
+  reasoning_title: "Reasoning for this chat (resets to config on restart)"
+  stop: "Stop"
+  default: "Configured default"
+  context_hint: "Chat {session} · Up to {count} history messages"
+  context: "Set context"
+  context_count: "Previous messages"
+  context_settings_hint: "Enter 0–{max_count}. Use 0 to omit history or leave blank for the configured default ({default}). Applies to the next request in this chat and resets on restart."
+  invalid_context: "Enter a whole number from 0 to {max_count}, or leave it blank."
+  empty_context: "New chat (no history)"
+  unsupported_reasoning: "This model does not support the selected reasoning effort"
+  phase_thinking: "Waiting for model / thinking…"
+  phase_searching: "Searching the web…"
+  phase_answering: "Writing answer…"
   group_prompt: "You are in the group chat \"{group}\", answering as {bot}."
+  group_reset_done: "Started a new conversation in this group. Future replies will use new context."
+  group_reset_denied: "Only the Bot's owner can start a new conversation."
   truncated: "(Content too long, truncated)"
   incomplete: "(Answer incomplete)"
 

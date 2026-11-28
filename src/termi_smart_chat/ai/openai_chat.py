@@ -2,13 +2,25 @@ from collections.abc import AsyncIterator
 
 import openai
 from loguru import logger
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, AsyncStream
+from openai.types.chat import (
+    ChatCompletionAssistantMessageParam, ChatCompletionChunk, ChatCompletionMessageParam,
+    ChatCompletionSystemMessageParam, ChatCompletionUserMessageParam,
+)
 
 from termi_smart_chat.ai.base import AIError, AIIncomplete, AIProvider, ChatTurn
 from termi_smart_chat.config.llm_config import AIConfig, BotConfig, BotType
 from termi_smart_chat.util.logging import sanitize
 
 CONNECT_TIMEOUT = 10
+
+
+def _chat_message(turn: ChatTurn) -> ChatCompletionMessageParam:
+    if turn.role == "system":
+        return ChatCompletionSystemMessageParam(role="system", content=turn.content)
+    if turn.role == "user":
+        return ChatCompletionUserMessageParam(role="user", content=turn.content)
+    return ChatCompletionAssistantMessageParam(role="assistant", content=turn.content)
 
 
 class OpenAIChatProvider(AIProvider):
@@ -28,9 +40,9 @@ class OpenAIChatProvider(AIProvider):
     async def stream_chat(self, turns: list[ChatTurn]) -> AsyncIterator[str]:
         finished = False
         try:
-            stream = await self._client.chat.completions.create(
+            stream: AsyncStream[ChatCompletionChunk] = await self._client.chat.completions.create(
                 model=self._model,
-                messages=[t.model_dump() for t in turns],  # type: ignore[misc]
+                messages=[_chat_message(turn) for turn in turns],
                 stream=True,
             )
             async with stream:
@@ -40,7 +52,7 @@ class OpenAIChatProvider(AIProvider):
                     choice = chunk.choices[0]
                     if choice.delta.content:
                         yield choice.delta.content
-                    finished = finished or choice.finish_reason is not None
+                    finished = finished or choice.finish_reason == "stop"
         except openai.APIStatusError as e:
             raise AIError(self._redact(_status_message(e)), e.status_code) from None
         except (openai.APITimeoutError, openai.APIConnectionError) as e:
@@ -70,8 +82,20 @@ def _status_message(e: openai.APIStatusError) -> str:
     return e.message or f"HTTP {e.status_code}"
 
 
-def create_provider(bot: BotConfig, ai: AIConfig) -> AIProvider:
-    match bot.type:
-        case BotType.OPENAI_CHAT:
-            return OpenAIChatProvider(bot, ai)
-    raise ValueError(f"unsupported bot type: {bot.type}")
+def create_provider(bot: BotConfig, ai: AIConfig, *, search_config=None, contexts=None, calls=None,
+                    search_client=None) -> AIProvider:
+    from termi_smart_chat.ai.tool_provider import ToolCallingProvider
+    from termi_smart_chat.ai.tools import WebSearchTool
+    from termi_smart_chat.ai.transport import ChatTransport, ResponsesTransport
+    from termi_smart_chat.config.ai_tool_config import WebSearchConfig
+    from termi_smart_chat.service.web_search import TavilyWebSearchClient
+
+    search_config = search_config or WebSearchConfig()
+    client = AsyncOpenAI(api_key=bot.api_key.get_secret_value(), base_url=bot.base_url,
+                         max_retries=0, timeout=openai.Timeout(ai.timeout_seconds, connect=CONNECT_TIMEOUT))
+    transport_type = ResponsesTransport if bot.type == BotType.OPENAI_RESPONSES else ChatTransport
+    tool = None
+    if search_config.enabled and bot.web_search:
+        tool = WebSearchTool(search_client or TavilyWebSearchClient(search_config.tavily),
+                             max_results=search_config.tavily.max_results)
+    return ToolCallingProvider(bot, ai, transport_type(client, bot), search_config, tool, contexts, calls)

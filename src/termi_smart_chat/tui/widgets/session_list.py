@@ -16,7 +16,14 @@ def badge(count: int) -> str:
     return f"({min(count, 99)}{'+' if count > 99 else ''})" if count else ""
 
 
+class SidebarLabel(Label):
+    ALLOW_SELECT = False
+
+class SidebarSpacer(Static):
+    ALLOW_SELECT = False
+
 class PresenceDot(Static):
+    ALLOW_SELECT = False
 
     def __init__(self, state: PresenceState | None = None, **kwargs) -> None:
         super().__init__("", **kwargs)
@@ -45,6 +52,7 @@ class EntryData:
 
 
 class SessionEntry(ListItem):
+    ALLOW_SELECT = False
 
     def __init__(self, data: EntryData, selected: bool) -> None:
         super().__init__(classes="session-entry")
@@ -56,12 +64,12 @@ class SessionEntry(ListItem):
         with Horizontal(classes="entry-row"):
             if self.data.kind == "contact":
                 yield PresenceDot(self.data.presence)
-            yield Label(self.data.name, classes="entry-name", markup=False)
+            yield SidebarLabel(self.data.name, classes="entry-name", markup=False)
             if self.data.unread:
-                yield Label(badge(self.data.unread), classes="unread-badge")
-            yield Static("", classes="entry-spacer")
+                yield SidebarLabel(badge(self.data.unread), classes="unread-badge")
+            yield SidebarSpacer("", classes="entry-spacer")
             if self.data.extra:
-                yield Label(self.data.extra, classes="entry-extra")
+                yield SidebarLabel(self.data.extra, classes="entry-extra")
 
 
 class SessionList(Vertical):
@@ -102,6 +110,11 @@ class SessionList(Vertical):
         view = self.query_one(list_id, ListView)
         needle = self.query_one("#session-search", Input).value.strip().casefold()
         items = [d for d in self._data[kind] if needle in (d.name + " " + d.original_name).casefold()]
+        existing = list(view.query(SessionEntry))
+        if [entry.data for entry in existing] == items:
+            for entry in existing:
+                entry.set_class(entry.data.key == self._selected, "-selected")
+            return
         index = view.index
         await view.clear()
         await view.extend(SessionEntry(d, d.key == self._selected) for d in items)

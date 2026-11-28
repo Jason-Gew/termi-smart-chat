@@ -1,7 +1,7 @@
 """按配置调整 Windows 控制台字号。Textual 不绘制字体，字符大小由终端决定。"""
 
 import sys
-from ctypes import POINTER, Structure, WinDLL, byref, sizeof
+from ctypes import POINTER, Structure, byref, sizeof
 from ctypes.wintypes import BOOL, DWORD, HANDLE, SHORT, UINT, ULONG, WCHAR
 
 from loguru import logger
@@ -31,12 +31,14 @@ def apply_console_font(font_size: int | None) -> None:
         return
     if sys.platform != "win32" or not _set_console_font_height(font_size):
         logger.warning(
-            "app.font_size {} was not applied; Windows Terminal and Cursor keep their own font size",
+            "app.font_size {} was not applied; set the font size in your terminal settings",
             font_size,
         )
 
 
 def _set_console_font_height(font_size: int) -> bool:
+    from ctypes import WinDLL
+
     kernel = WinDLL("kernel32", use_last_error=True)
     kernel.GetStdHandle.argtypes = [DWORD]
     kernel.GetStdHandle.restype = HANDLE

@@ -44,6 +44,7 @@ class Session(BaseModel):
     type: SessionType
     status: SessionStatus
     name: str | None = None
+    remark: str | None = None  # Local alias; never included in shared group state.
     description: str | None = None
     broker: str | None = None
     topic: str | None = None
@@ -57,6 +58,10 @@ class Session(BaseModel):
     last_read_message_id: int | None = None
     created_at: UtcDatetime
     updated_at: UtcDatetime
+
+    @property
+    def display_name(self) -> str:
+        return self.remark or self.name or "?"
 
     @property
     def msg_topic(self) -> str:

@@ -1,5 +1,11 @@
 /* 三栏布局、会话列表、消息、文件卡片、输入框、信息栏 */
 
+/* 向左展开，避免右栏切换按钮的提示文字跨过栏位边界或屏幕右缘。 */
+MainScreen Tooltip {
+    offset-x: -100%;
+    margin-left: -2;
+}
+
 #main-body {
     height: 1fr;
 }
@@ -7,7 +13,9 @@
 /* ---------------- 左栏 ---------------- */
 
 #session-list {
-    width: $sidebar-left;
+    width: 1fr;
+    min-width: 12;
+    max-width: $sidebar-left;
     background: $surface;
     border: round $border-blurred;
 }
@@ -95,6 +103,7 @@
 
 #chat-view {
     width: 1fr;
+    min-width: 24;
     background: $background;
     border: round $border-blurred;
 }
@@ -104,16 +113,25 @@
 }
 
 #chat-header {
-    height: auto;
+    height: 2;
     padding: 0 1;
     border-bottom: solid $border-blurred;
 }
 
 #chat-title {
+    width: auto;
+    max-width: 60%;
+    height: 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
     text-style: bold;
 }
 
 #chat-subtitle {
+    width: 1fr;
+    height: 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
     color: $foreground-muted;
 }
 
@@ -192,6 +210,11 @@
 
 .message.-bot .message-sender {
     color: $accent;
+}
+
+/* 机器人回复结束后留出一行，避免和后面的消息或输入框贴在一起。 */
+.message.-bot {
+    margin-bottom: 1;
 }
 
 .message-status {
@@ -316,8 +339,40 @@
 
 /* ---------------- 右栏 ---------------- */
 
+/* 右栏与聊天区并排伸缩，收起后只留切换按钮，不覆盖发送按钮。 */
+#info-region {
+    width: 1fr;
+    min-width: 3;
+    max-width: $sidebar-right;
+    height: 1fr;
+}
+
+#info-toggle-rail {
+    width: 3;
+    height: 1fr;
+    align: center middle;
+    overflow: hidden;
+}
+
+#info-toggle {
+    width: 3;
+    min-width: 3;
+    max-width: 3;
+    height: 3;
+    min-height: 3;
+    max-height: 3;
+    padding: 0;
+    border: none;
+    background: $surface;
+    color: $primary;
+}
+
+#info-toggle:hover, #info-toggle:focus {
+    background: $primary-muted;
+}
+
 #info-panel {
-    width: $sidebar-right;
+    width: 1fr;
     background: $surface;
     border: round $border-blurred;
     padding: 0 1;
@@ -428,7 +483,6 @@
 .message-status { width: auto; }
 /* 对方时间紧跟名字，间隔一个 tab，不随正文或文件名拉长。 */
 .message-time { padding-left: 8; }
-.message.-continuation { margin-top: 0; }
 .message.-continuation .message-sender { visibility: hidden; }
 .message.-continuation .message-meta { dock: right; width: 7; }
 .message.-continuation .message-sender { display: none; }
@@ -440,6 +494,7 @@
 .message-status:empty { display: none; }
 .message-body MarkdownParagraph { margin: 0 0 1 0; }
 .message-body MarkdownParagraph:last-child { margin-bottom: 0; }
+ChatView.-ai .message { margin-top: 2; }
 ChatView.-ai .message-spacer { display: none; }
 ChatView.-ai .message-bubble { width: 100%; max-width: 110; background: $background; }
 ChatView.-ai .message.-self .message-bubble { background: $primary-muted; }
@@ -461,9 +516,7 @@ ChatView.-ai .message-body { width: 100%; max-width: 108; }
 #jump-latest { height: 1; min-width: 0; border: none; width: 100%; }
 #main-body { layers: base overlay; }
 MainScreen.-info-hidden #info-panel { display: none; }
-MainScreen.-narrow #info-panel {
-    layer: overlay; position: absolute; dock: right; height: 100%; max-width: 100%;
-}
+MainScreen.-info-hidden #info-region { width: 3; min-width: 3; max-width: 3; }
 MainScreen.-compact #session-list { display: none; }
 MainScreen.-sessions-hidden #session-list { display: none; }
 MainScreen.-compact.-sessions-shown #session-list {
@@ -472,6 +525,26 @@ MainScreen.-compact.-sessions-shown #session-list {
 MainScreen.-compact #btn-file, MainScreen.-compact #btn-send { min-width: 4; }
 #total-unread { width: auto; color: $text-warning; text-style: bold; }
 #login-box { max-width: 100%; }
+#ai-actions {
+    height: 1;
+    padding: 0 1;
+    background: $primary-muted;
+}
+#ai-actions Button {
+    width: 1fr;
+    min-width: 1;
+    height: 1;
+    margin: 0;
+    padding: 0 1;
+    border: none;
+    min-height: 1;
+    background: transparent;
+    color: $foreground;
+}
+#ai-actions Button:hover { background: $surface; text-style: bold; }
+#ai-actions Button:focus { text-style: bold reverse; }
+#ai-actions Button:disabled { text-opacity: 40%; text-style: dim; }
+#ai-progress { height: 1; color: $foreground-muted; }
 
 #log-panel { height: 25%; min-height: 6; max-height: 12; border-top: solid $border; background: $surface; }
 #log-controls { height: 3; }

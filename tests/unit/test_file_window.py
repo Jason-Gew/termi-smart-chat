@@ -1,5 +1,7 @@
 """点对点文件窗口、群文件拒绝和断点续传。"""
 import asyncio
+import sqlite3
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
@@ -12,12 +14,14 @@ from termi_smart_chat.model.message import GROUP_TYPES, Envelope, EnvelopeType, 
     FileCompletePayload, FilePayload, IncomingMessage, Message, MessageStatus, MessageType
 from termi_smart_chat.model.sessions import Session, SessionStatus, SessionType
 from termi_smart_chat.model.user_meta import User, UserType
+from termi_smart_chat.repository.migrations import SchemaMigrationError
 from termi_smart_chat.repository.sqlite_repository import (
     SqliteFileTransferRepository, SqliteMessageRepository, SqliteSessionRepository, SqliteUserRepository,
     create_sqlite_engine,
 )
 from termi_smart_chat.service.base import InboundContext
-from termi_smart_chat.service.file_operation import MqttFileService, pack_chunk_bits, unpack_chunk_bits
+from termi_smart_chat.service.file_operation import MqttFileService, pack_chunk_bits, part_path_for, safe_file_name, \
+    unpack_chunk_bits
 from termi_smart_chat.util.id_generator import Snowflake, new_message_uuid, new_uuid4
 from termi_smart_chat.util.time import utc_now
 
@@ -116,6 +120,30 @@ def test_chunk_bits_round_trip():
     bits = pack_chunk_bits({0, 2, 9}, 10)
     assert unpack_chunk_bits(bits, 10) == {0, 2, 9}
     assert unpack_chunk_bits(b"", 4) == set()
+
+
+def test_received_file_names_fit_windows_and_posix(tmp_path):
+    assert safe_file_name("folder/CON.txt") == "_CON.txt"
+    assert safe_file_name("folder\\com1.csv") == "_com1.csv"
+    assert safe_file_name("COM10.csv") == "COM10.csv"
+    name = safe_file_name("文" * 120 + ".txt")
+    assert name.endswith(".txt") and set(name.removesuffix(".txt")) == {"文"}
+    assert len(part_path_for(tmp_path / name).name.encode("utf-8")) <= 255
+
+
+def test_launch_file_handles_missing_viewer(tmp_path, monkeypatch):
+    path = tmp_path / "report.txt"
+    path.touch()
+    files, *_ = _world(tmp_path)
+    transfer = SimpleNamespace(status=TransferStatus.DONE, local_path=str(path))
+    monkeypatch.setattr(files._transfers, "get_by_message", lambda _: transfer)
+
+    def missing_viewer(_path):
+        raise FileNotFoundError("viewer unavailable")
+
+    monkeypatch.setattr("termi_smart_chat.service.file_operation.open_path", missing_viewer)
+    with pytest.raises(DomainError, match="error.file_open_failed"):
+        files.launch_file(1)
 
 
 def test_group_file_types_are_not_accepted_on_the_group_topic():
@@ -262,18 +290,38 @@ async def test_ack_timeout_fails_the_send(tmp_path, monkeypatch):
     assert stored.status == TransferStatus.FAILED
 
 
-def test_existing_table_gains_received_bits(tmp_path):
-    import sqlite3
+def test_legacy_file_transfer_preserved_when_adding_received_bits(tmp_path):
     path = tmp_path / "old.db"
-    conn = sqlite3.connect(path)
-    conn.execute("CREATE TABLE file_transfer (id INTEGER PRIMARY KEY, status TEXT)")
-    conn.commit()
-    conn.close()
     engine = create_sqlite_engine(path)
-    with engine.connect() as db:
-        names = [row[1] for row in db.execute(__import__("sqlalchemy").text("PRAGMA table_info(file_transfer)"))]
-    assert "received_bits" in names
+    with engine.begin() as conn:
+        conn.exec_driver_sql("INSERT INTO app_user (id, uuid, type, name) VALUES (1, 'u', 'local', 'User')")
+        conn.exec_driver_sql("INSERT INTO session (id, uuid, type, status, owner_user_id) "
+                             "VALUES (2, 's', 'direct', 'active', 1)")
+        conn.exec_driver_sql("INSERT INTO session_message (id, uuid, session_id, sender_user_id, type, content, "
+                             "status, sent_at) VALUES (3, 'm', 2, 1, 'file', 'file.txt', 'sending', "
+                             "'2026-11-27T00:00:00.000Z')")
+        conn.exec_driver_sql("INSERT INTO file_transfer (id, uuid, message_id, direction, file_name, size_bytes, "
+                             "sha256, chunk_size, chunk_count, done_chunks, local_path, status) VALUES "
+                             "(4, 'f', 3, 'send', 'file.txt', 8, ?, 4, 2, 1, 'file.txt', 'sending')", ("a" * 64,))
+        conn.exec_driver_sql("ALTER TABLE file_transfer DROP COLUMN received_bits")
+        conn.exec_driver_sql("PRAGMA user_version=0")
     engine.dispose()
+
+    engine = create_sqlite_engine(path)
+    transfer = SqliteFileTransferRepository(engine).get_by_message(3)
+    assert (transfer.file_name, transfer.done_chunks, transfer.received_bits) == ("file.txt", 1, b"")
+    engine.dispose()
+
+
+def test_unknown_file_transfer_schema_is_rejected(tmp_path):
+    path = tmp_path / "unknown.db"
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("CREATE TABLE file_transfer (id INTEGER PRIMARY KEY, status TEXT)")
+    with pytest.raises(SchemaMigrationError, match=r"unknown\.db.*missing tables"):
+        create_sqlite_engine(path)
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (0,)
+        assert [row[1] for row in conn.execute("PRAGMA table_info(file_transfer)")] == ["id", "status"]
 
 
 def test_direct_transfer_survives_startup_cleanup(tmp_path):

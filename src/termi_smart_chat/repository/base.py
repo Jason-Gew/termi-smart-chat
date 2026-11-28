@@ -32,6 +32,14 @@ class UserRepository(ABC):
 class SessionRepository(ABC):
 
     @abstractmethod
+    def group_bot_context_start(self, session_id: int, bot_id: int) -> int:
+        ...
+
+    @abstractmethod
+    def reset_group_bot_context(self, session_id: int, bot_id: int, after_message_id: int) -> None:
+        ...
+
+    @abstractmethod
     def get(self, session_id: int) -> Session | None:
         ...
 
@@ -45,6 +53,11 @@ class SessionRepository(ABC):
 
     @abstractmethod
     def save(self, session: Session) -> Session:
+        ...
+
+    @abstractmethod
+    def delete(self, session_id: int) -> None:
+        """Delete session and dependent history atomically."""
         ...
 
     @abstractmethod
@@ -78,6 +91,11 @@ class MessageRepository(ABC):
     @abstractmethod
     def list_recent(self, session_id: int, limit: int, before_id: int | None = None) -> list[Message]:
         """按 id 升序返回 before_id 之前最近的 limit 条。"""
+        ...
+
+    @abstractmethod
+    def first_text(self, session_id: int) -> Message | None:
+        """会话里最早的一条非空文本，用作历史对话标题。"""
         ...
 
     @abstractmethod

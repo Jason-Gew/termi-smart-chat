@@ -113,10 +113,12 @@ class InfoPanel(VerticalScroll):
     async def show_group(self, name: str, description: str | None, owner: str, broker: str | None,
                          key_version: int, psk_code: str | None, confirmed: bool, topics: list[tuple[str, str]],
                          members: list[MemberRow], is_owner: bool, active: bool, my_fingerprint: str | None,
-                         files: list[FileTransfer], can_add_bot: bool) -> None:
+                         files: list[FileTransfer], can_add_bot: bool, original_name: str = "") -> None:
         widgets: list[Widget] = [
             _title(t("info.group_info")),
             Label(name, classes="info-name", markup=False),
+            _line(t("upgrade.original", name=original_name or name)),
+            _button(t("upgrade.remark"), "btn-remark"),
         ]
         if description:
             widgets.append(_line(description, "-muted"))
@@ -157,13 +159,16 @@ class InfoPanel(VerticalScroll):
             widgets.append(_button(t("info.dissolve") if is_owner else t("info.leave"), "btn-leave", "-danger"))
         await self._show(widgets)
 
-    async def show_ai(self, bot_name: str, model: str, host: str, context: int, generating: bool) -> None:
+    async def show_ai(self, bot_name: str, model: str, host: str, context: int, generating: bool,
+                      *, reasoning: str) -> None:
         await self._show([
             _title(t("info.bot_info")),
             Label(bot_name, classes="info-name", markup=False),
             _line(t("info.model", model=model)),
             _line(t("info.host", host=host)),
             _line(t("info.context", count=context)),
+            _button(t("ai.context"), "btn-ai-context"),
+            _line(t("info.reasoning", effort=reasoning)),
             _line(t("info.status", status=t("info.generating") if generating else t("info.idle")),
                   "-streaming" if generating else "-muted"),
         ])

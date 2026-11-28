@@ -64,6 +64,11 @@ class KeyStore(ABC):
         ...
 
     @abstractmethod
+    def reveal_psk(self, session_uuid: str, password: str) -> bytes | None:
+        """Verify the login password before returning the stored PSK, without reloading state."""
+        ...
+
+    @abstractmethod
     def set_psk(self, session_uuid: str, psk: bytes | None) -> None:
         ...
 
@@ -410,6 +415,9 @@ class ChatService(ABC):
 
 
 class GroupService(ABC):
+
+    @abstractmethod
+    def set_remark(self, session_id: int, remark: str | None) -> None: ...
 
     @abstractmethod
     async def create(self, broker: str, name: str, description: str | None) -> Session:

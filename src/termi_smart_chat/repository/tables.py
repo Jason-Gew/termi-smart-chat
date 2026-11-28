@@ -82,6 +82,7 @@ session = Table(
     Column("type", TEXT, nullable=False),
     Column("status", TEXT, nullable=False),
     Column("name", TEXT),
+    Column("remark", TEXT),
     Column("description", TEXT),
     Column("broker", TEXT),
     Column("topic", TEXT),
@@ -97,7 +98,14 @@ session = Table(
     *_timestamps(),
 )
 Index("uq_session_peer", session.c.type, session.c.peer_user_id, unique=True,
-      sqlite_where=session.c.peer_user_id.isnot(None))
+      sqlite_where=session.c.peer_user_id.isnot(None) & (session.c.type != "ai"))
+
+group_bot_context = Table(
+    "group_bot_context", metadata,
+    Column("session_id", Integer, ForeignKey("session.id", ondelete="CASCADE"), primary_key=True),
+    Column("bot_id", Integer, ForeignKey("app_user.id"), primary_key=True),
+    Column("after_message_id", Integer, nullable=False),
+)
 
 session_member = Table(
     "session_member", metadata,
@@ -146,4 +154,53 @@ file_transfer = Table(
     Column("status", TEXT, nullable=False),
     *_timestamps(),
     CheckConstraint("done_chunks BETWEEN 0 AND chunk_count"),
+)
+
+
+ai_invocation = Table(
+    "ai_invocation", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=False),
+    Column("session_id", Integer, ForeignKey("session.id", ondelete="CASCADE"), nullable=False),
+    Column("reply_message_id", Integer, ForeignKey("session_message.id", ondelete="CASCADE"), nullable=False),
+    Column("bot_name", TEXT, nullable=False),
+    Column("fingerprint", TEXT, nullable=False),
+    Column("input_ids", JsonTextType, nullable=False),
+    Column("status", TEXT, nullable=False, server_default="waiting"),
+    *_timestamps(),
+)
+Index("idx_ai_invocation_history", ai_invocation.c.session_id, ai_invocation.c.bot_name, ai_invocation.c.id)
+ai_protocol_message = Table(
+    "ai_protocol_message", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=False),
+    Column("ai_invocation_id", Integer, ForeignKey("ai_invocation.id", ondelete="CASCADE"), nullable=False),
+    Column("sequence", Integer, nullable=False),
+    Column("payload", JsonTextType, nullable=False),
+    UniqueConstraint("ai_invocation_id", "sequence"),
+)
+ai_function_call = Table(
+    "ai_function_call", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=False),
+    Column("ai_invocation_id", Integer, ForeignKey("ai_invocation.id", ondelete="CASCADE"), nullable=False),
+    Column("round_index", Integer, nullable=False), Column("call_index", Integer, nullable=False),
+    Column("tool_call_id", TEXT, nullable=False), Column("protocol_item_id", TEXT),
+    Column("tool_name", TEXT, nullable=False), Column("arguments_raw", TEXT, nullable=False),
+    Column("arguments_json", JsonTextType), Column("result_content", TEXT),
+    Column("status", TEXT, nullable=False, server_default="waiting"),
+    Column("error_code", TEXT), Column("error_message", TEXT),
+    Column("started_at", UtcDateTimeType), Column("finished_at", UtcDateTimeType),
+    Column("duration_ms", Integer), *_timestamps(),
+    UniqueConstraint("ai_invocation_id", "round_index", "tool_call_id"),
+    UniqueConstraint("ai_invocation_id", "round_index", "call_index"),
+)
+Index("idx_ai_function_call_unfinished", ai_function_call.c.status, ai_function_call.c.created_at,
+      sqlite_where=ai_function_call.c.status.in_(["waiting", "running"]))
+ai_web_search = Table(
+    "ai_web_search", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=False),
+    Column("function_call_id", Integer, ForeignKey("ai_function_call.id", ondelete="CASCADE"),
+           nullable=False, unique=True),
+    Column("provider", TEXT, nullable=False), Column("query", TEXT, nullable=False),
+    Column("parameters", JsonTextType, nullable=False), Column("results", JsonTextType),
+    Column("status", TEXT, nullable=False), Column("error_code", TEXT),
+    *_timestamps(),
 )

@@ -1,0 +1,17 @@
+{
+  "name": "web_search",
+  "description": "Search the web for current information. Cite result URLs.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "description": "The search query to look up on the web.",
+        "minLength": 1,
+        "maxLength": 2000
+      }
+    },
+    "required": ["query"],
+    "additionalProperties": false
+  }
+}

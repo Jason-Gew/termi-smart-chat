@@ -27,6 +27,11 @@ class SessionChanged(UiEvent):
     reset_messages: bool = False
 
 
+class AIProgressChanged(UiEvent):
+    session_id: int
+    phase: Literal["thinking", "searching", "answering", "idle"]
+
+
 class ContactsChanged(UiEvent):
     pass
 

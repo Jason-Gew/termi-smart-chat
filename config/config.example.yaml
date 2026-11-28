@@ -1,12 +1,13 @@
 # termi-smart-chat 配置示例
-# 复制为 config/config.yaml 后填写。config.yaml 中有 Broker 密码和 API Key，不要提交到仓库。
-# 程序只读取 config/config.yaml，不读环境变量或 .env，也不会回写此文件；修改后需重启生效。
+# 首次启动会生成仅含一个 MQTT 和一个 AI Bot 的 config/config.yaml；此文件展示完整配置选项。
+# config.yaml 中有 Broker 密码和 API Key，不要提交到仓库。
+# 程序只读取 config/config.yaml，不读环境变量或 .env，也不会覆盖已有文件；修改后需重启生效。
 
 app:
-  sidebar_left_width: 30     # 左栏宽度（字符列），20–60；UI 调整仅本次运行有效
-  sidebar_right_width: 34    # 右栏宽度（字符列），24–80；UI 调整仅本次运行有效
+  sidebar_left_width: 30       # 左栏宽度（字符列），20–60；UI 调整仅本次运行有效
+  sidebar_right_width: 32      # 右栏宽度（字符列），24–80；UI 调整仅本次运行有效
   language: zh_CN              # 默认界面语言：en_US / zh_CN
-  theme: terminal-dark         # 默认主题：内置主题名，或 config/themes/*.yaml 中的自定义主题名
+  theme: ansi-dark             # 默认主题：内置主题名，或 config/themes/*.yaml 中的自定义主题名
   font_size: null              # 字符高度（像素），取值 8~72；null 表示不改终端字体
                                # 只对经典 Windows 控制台生效。Windows Terminal 和 Cursor 终端自己决定字号
   max_file_mb: 20              # 单文件上限，取值 1~100
@@ -22,7 +23,7 @@ presence:
 # name 在本地唯一，会话和联系人通过它绑定 Broker；改名等同于删除后新增
 # host:port 必须唯一，导入邀请时靠它匹配 Broker
 brokers:
-  - name: work
+  - name: test-mqtt-broker
     enabled: true              # false 表示不连接，绑定它的会话变为只读
     host: mqtt.example.com
     port: 8883
@@ -38,7 +39,7 @@ brokers:
     keepalive_seconds: 30
     session_expiry_hours: 168  # Broker 为离线客户端保留会话和消息的时长
 
-  - name: lab                  # WSS + 自签名 CA
+  - name: test-mqtt-lab        # WSS + 自签名 CA
     enabled: true
     host: 192.168.1.20
     port: 8084
@@ -56,7 +57,6 @@ brokers:
     receive_maximum: 20          # 未确认的 QoS 1/2 上限，也是点对点文件的在途分片数
 
   # 公共测试 Broker。没有访问控制，只用于联调，不要用来传真实内容。
-  # 默认不连接；两台客户端测试时把 enabled 改为 true。
   - name: emqx-public
     enabled: false
     host: broker.emqx.io
@@ -75,30 +75,66 @@ brokers:
     receive_maximum: 20                    # 未确认的 QoS 1/2 上限，也是点对点文件的在途分片数
 
 ai:
-  context_messages: 20         # 携带的最近消息条数，最大 100
-  timeout_seconds: 120         # 单次请求的总超时
+  context_messages: 20         # 历史消息上限，范围 0–100；AI 私聊可在会话详情临时覆盖
+  timeout_seconds: 600         # 单次请求的总超时
   # Bot 以 name（Model Name）显示，name 必须唯一
-  # type 目前只支持 openai_chat（通过 openai SDK 调用 OpenAI 兼容的 Chat Completions，stream=true）
+  # type: openai_chat / openai_responses；均通过 OpenAI SDK 流式调用
   # api_key 和 base_url 必填，程序不会从环境变量读取
+  # 可选 reasoning_effort: null 表示服务商默认；有效档位按模型校验，见 doc/web-search.md
   bots:
     - name: GPT 6.1 Sol
-      type: openai_chat
+      type: openai_responses
+      compatibility: openai
+      web_search: false
       base_url: https://api.openai.com/v1
-      model: "<服务商实际模型 ID>"
+      model: gpt-6.1-sol
       api_key: "<openai-api-key>"
       system_prompt: null
 
     - name: DeepSeek V4 Pro
       type: openai_chat
+      compatibility: deepseek
+      reasoning_effort: null  # none / low / high / max；null 默认 high
+      web_search: false
       base_url: https://api.deepseek.com
-      model: "<服务商实际模型 ID>"
+      model: deepseek-v4-pro
       api_key: "<deepseek-api-key>"
       system_prompt: null
 
-tavily:
-  apikey: "Tavily API Key"
-  search_depth: "advanced"
-  max_result: 5
-  include_images: false
-  include_favicon: false
+    - name: DeepSeek Flash
+      type: openai_chat
+      compatibility: deepseek
+      web_search: false
+      base_url: https://api.deepseek.com
+      model: deepseek-flash
+      api_key: "<deepseek-api-key>"
+
+    - name: GLM 5.3
+      type: openai_chat
+      compatibility: glm
+      reasoning_effort: null  # low / high / max；GLM-5.3 不支持关闭思考，默认 max
+      web_search: false
+      base_url: https://open.bigmodel.cn/api/paas/v4/
+      model: glm-5.3
+      api_key: "<glm-api-key>"
+
+    - name: Qwen4 Max
+      type: openai_chat
+      compatibility: qwen
+      reasoning_effort: null  # none / low / high / xhigh；null 默认 high
+      web_search: false
+      base_url: https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+      model: qwen4-max
+      api_key: "<qwen-api-key>"
+
+web_search:
+  enabled: false              # 此开关和 Bot 的 web_search 都开启时才提供搜索工具
+  provider: tavily
+  timeout_seconds: 20         # 1–3600，修改后重启生效；Tavily SDK 上限 120 秒
+  max_tool_rounds: 3          # 每次回答最多 3 轮工具调用，之后进入最终回答
+  max_search_calls: 5         # 每次回答最多 5 次调用尝试，一轮可有多次
+  tavily:
+    api_key: "<tavily-api-key>"
+    search_depth: advanced
+    max_results: 5
 

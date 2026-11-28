@@ -28,6 +28,7 @@ header:
   no_session: 未选择会话
   requests: "待处理 ({count})"
   lang: "[EN | ZH]"
+  theme: 选择主题
 
 menu:
   new_chat: 新建私聊
@@ -38,7 +39,6 @@ menu:
   requests: 待处理
   info: 信息栏
   quit: 退出
-  theme: 主题
   change_password: 修改密码
   user_menu: 账号
 
@@ -50,6 +50,7 @@ list:
   search_groups: 搜索群聊…
 
 chat:
+  group_counts: "{humans} 人，{bots} AI Bot"
   placeholder: 输入消息（Enter 发送，Shift+Enter / Ctrl+J 换行）
   need_key: 请先设置密钥后才能发送
   send: 发送
@@ -71,6 +72,9 @@ chat:
   notice: 公告
 
 info:
+  reasoning: "推理强度：{effort}"
+  collapse: "收起信息"
+  expand: "展开信息"
   group_info: 群信息
   contact_info: 联系人
   bot_info: AI Bot
@@ -131,6 +135,9 @@ presence:
   days_ago: "{n} 天前"
 
 dialog:
+  psk_view: "查看密钥"
+  psk_verify: "验证密码后查看"
+  login_password: "登录密码"
   ok: 确定
   cancel: 取消
   close: 关闭
@@ -197,7 +204,6 @@ dialog:
   old_password: 当前密码
   new_password: 新密码
   password_changed: 密码已修改
-  theme_title: 选择主题
 
 notice:
   waiting_expired: 有一条等待群密钥的消息已过期。
@@ -282,6 +288,7 @@ error:
   member_not_found: 成员不存在。
   already_member: 你已经是该群成员。
   file_not_found: "找不到文件：{path}"
+  file_open_failed: "无法用系统查看器打开文件：{path}"
   file_too_large: "文件超过 {max} MiB 上限。"
   file_not_ready: 文件尚未就绪。
   group_file_unsupported: 群聊暂不支持发送文件，请改用点对点发送。
@@ -293,7 +300,31 @@ error:
   ai_interrupted: 连接中断
 
 ai:
+  history_hint: "双击 / Enter 打开 · Del 删除"
+  rename: "重命名"
+  delete: "删除"
+  title: "对话名称"
+  invalid_title: "对话名称不能为空"
+  delete_confirm: "删除对话“{name}”及其全部消息和搜索记录？此操作无法撤销。"
+  new_chat: "新对话"
+  history: "历史对话"
+  reasoning: "推理强度"
+  reasoning_title: "当前会话推理强度（重启后恢复配置）"
+  stop: "停止"
+  default: "配置默认值"
+  context_hint: "会话 {session} · 最多携带 {count} 条历史"
+  context: "设置上下文"
+  context_count: "历史消息条数"
+  context_settings_hint: "可填 0–{max_count}。填 0 跳过历史，留空恢复配置默认值（{default} 条）。从当前会话的下一条请求生效，重启后恢复默认值。"
+  invalid_context: "请输入 0–{max_count} 之间的整数，或留空。"
+  empty_context: "新对话（无历史上下文）"
+  unsupported_reasoning: "此模型不支持所选推理强度"
+  phase_thinking: "正在等待模型／思考中…"
+  phase_searching: "正在搜索网页…"
+  phase_answering: "正在生成回答…"
   group_prompt: "你正在群聊「{group}」中，以 {bot} 的身份回答。"
+  group_reset_done: "已在当前群聊中开启新对话，后续回答不再使用此前的上下文。"
+  group_reset_denied: "只有此 Bot 拥有者可以开启新对话。"
   truncated: "（内容过长，已截断）"
   incomplete: "（回答未完成）"
 
