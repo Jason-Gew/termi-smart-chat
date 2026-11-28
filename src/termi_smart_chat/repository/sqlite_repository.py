@@ -1,9 +1,9 @@
-from pathlib import Path
 from collections.abc import Callable
+from pathlib import Path
 
 from sqlalchemy import Engine, Table, create_engine, delete, event, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.engine import RowMapping
+from sqlalchemy.engine import Connection, RowMapping
 from sqlalchemy.sql import Select
 
 from termi_smart_chat.model.file_transfer import FileTransfer, TransferStatus
@@ -14,7 +14,24 @@ from termi_smart_chat.repository import tables as t
 from termi_smart_chat.repository.base import (
     FileTransferRepository, MessageRepository, SessionRepository, UserRepository,
 )
+from termi_smart_chat.repository.migrations import initialize_schema, upgrade_v1
 from termi_smart_chat.util.time import utc_now
+
+
+def _upgrade_chat_v1(conn: Connection) -> None:
+    upgrade_v1(
+        conn, t.metadata,
+        added_columns={
+            "app_user": {"password_hint": "TEXT"},
+            "file_transfer": {"received_bits": "BLOB NOT NULL DEFAULT X''"},
+            "session": {"remark": "TEXT"},
+        },
+        new_tables=("ai_invocation", "ai_protocol_message", "ai_function_call", "ai_web_search"),
+        legacy_indexes={
+            "uq_session_peer": "CREATE UNIQUE INDEX uq_session_peer ON session (type, peer_user_id) "
+                               "WHERE peer_user_id IS NOT NULL",
+        },
+    )
 
 
 def create_sqlite_engine(db_file: Path | None) -> Engine:
@@ -22,36 +39,17 @@ def create_sqlite_engine(db_file: Path | None) -> Engine:
     if db_file is None:
         url = "sqlite+pysqlite:///:memory:"
     else:
-        db_file.parent.mkdir(parents=True, exist_ok=True)
         url = f"sqlite+pysqlite:///{db_file.as_posix()}"
     engine = create_engine(url)
 
     @event.listens_for(engine, "connect")
     def _pragmas(dbapi_conn, _record) -> None:
         cur = dbapi_conn.cursor()
-        if db_file is not None:
-            cur.execute("PRAGMA journal_mode=WAL")
         cur.execute("PRAGMA foreign_keys=ON")
         cur.execute("PRAGMA busy_timeout=5000")
         cur.close()
 
-    t.metadata.create_all(engine)
-    # Older databases also made AI peers unique. Replace only that index;
-    # session/message rows and their foreign keys remain intact.
-    with engine.begin() as conn:
-        index_sql = conn.exec_driver_sql(
-            "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_session_peer'"
-        ).scalar()
-        if index_sql and "type != 'ai'" not in index_sql:
-            # SQLite legacy transaction mode does not begin on DDL automatically.
-            conn.exec_driver_sql("BEGIN IMMEDIATE")
-            index = next(i for i in t.session.indexes if i.name == "uq_session_peer")
-            index.drop(conn)
-            index.create(conn)
-    with engine.begin() as conn:
-        columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(session)")}
-        if "remark" not in columns:
-            conn.exec_driver_sql("ALTER TABLE session ADD COLUMN remark TEXT")
+    initialize_schema(engine, db_file, t.metadata, (_upgrade_chat_v1,))
     return engine
 
 

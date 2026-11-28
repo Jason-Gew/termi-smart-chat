@@ -28,6 +28,7 @@ header:
   no_session: No session
   requests: "Requests ({count})"
   lang: "[EN | ZH]"
+  theme: Choose theme
 
 menu:
   new_chat: New Chat
@@ -38,7 +39,6 @@ menu:
   requests: Requests
   info: Info
   quit: Quit
-  theme: Theme
   change_password: Change password
   user_menu: Account
 
@@ -135,7 +135,7 @@ presence:
   days_ago: "{n} d ago"
 
 dialog:
-  psk_view: "View saved key"
+  psk_view: "View key"
   psk_verify: "Verify password to view key"
   login_password: "Login password"
   ok: OK
@@ -207,7 +207,6 @@ dialog:
   old_password: Current password
   new_password: New password
   password_changed: Password changed
-  theme_title: Choose theme
 
 notice:
   waiting_expired: A message waiting for a group key has expired.
@@ -317,6 +316,10 @@ ai:
   stop: "Stop"
   default: "Configured default"
   context_hint: "Chat {session} · Up to {count} history messages"
+  context: "Set context"
+  context_count: "Previous messages"
+  context_settings_hint: "Enter 0–{max_count}. Use 0 to omit history or leave blank for the configured default ({default}). Applies to the next request in this chat and resets on restart."
+  invalid_context: "Enter a whole number from 0 to {max_count}, or leave it blank."
   empty_context: "New chat (no history)"
   unsupported_reasoning: "This model does not support the selected reasoning effort"
   phase_thinking: "Waiting for model / thinking…"

@@ -1,6 +1,8 @@
+from rich.text import Text
+from textual import on
 from textual.app import ComposeResult
-from textual.containers import Horizontal
-from textual.widgets import Button, Label
+from textual.containers import Horizontal, HorizontalGroup
+from textual.widgets import Button, Label, Select
 
 from termi_smart_chat.i18n import t
 from termi_smart_chat.model.broker import BrokerStatus
@@ -24,7 +26,23 @@ class AppHeader(Horizontal):
         yield Label("", id="total-unread", markup=False)
         yield HeaderButton("", id="requests", classes="-hidden")
         yield HeaderButton(t("header.lang"), id="lang-toggle")
-        yield HeaderButton(self._user_name, id="user-menu")
+        with HorizontalGroup(id="header-preferences"):
+            yield Select(
+                [(Text(name), name) for name in sorted(self.app.available_themes)],
+                value=self.app.theme, allow_blank=False, compact=True, id="theme-select", tooltip=t("header.theme"),
+            )
+            yield HeaderButton(self._user_name, id="user-menu")
+
+    def on_mount(self) -> None:
+        self.watch(self.app, "theme", self._sync_theme, init=False)
+
+    def _sync_theme(self, name: str) -> None:
+        self.query_one("#theme-select", Select).value = name
+
+    @on(Select.Changed, "#theme-select")
+    def _set_theme(self, event: Select.Changed) -> None:
+        if isinstance(event.value, str) and event.value == event.select.value and event.value != self.app.theme:
+            self.app.theme = event.value
 
     def set_broker_status(self, statuses: dict[str, BrokerStatus]) -> None:
         enabled = [s for s in statuses.values() if s.enabled]

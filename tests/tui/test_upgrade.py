@@ -6,10 +6,11 @@ from types import SimpleNamespace
 import pytest
 from loguru import logger
 from rich.cells import cell_len
-from textual.widgets import Button, Label, RichLog, TextArea
+from textual.widgets import Button, Input, Label, OptionList, RichLog, Select, TextArea
 
 from termi_smart_chat import i18n
 from termi_smart_chat.config.app_config import AppSection
+from termi_smart_chat.main import build_context
 from termi_smart_chat.model.events import MessageChanged
 from termi_smart_chat.model.exception import DomainError
 from termi_smart_chat.model.message import Message, MessageStatus, MessageType
@@ -17,7 +18,7 @@ from termi_smart_chat.model.user_meta import UserType
 from termi_smart_chat.tui.app import TermiChatApp
 from termi_smart_chat.tui.screens.main import MainScreen
 from termi_smart_chat.tui.screens.dialogs import InviteDialog
-from termi_smart_chat.tui.theme_loader import register_themes
+from termi_smart_chat.tui.theme_loader import REMOVED_THEMES, register_themes
 from termi_smart_chat.tui.ui_logging import UiLogBuffer, redact
 from termi_smart_chat.tui.widgets.chat_view import MessageView, Composer
 from termi_smart_chat.tui.widgets.log_panel import LogPanel, LogDetailDialog
@@ -209,29 +210,52 @@ async def test_layout_logs_and_qr(tmp_path, size):
 async def test_read_cursor_and_stream_follow(tmp_path):
     app, svc = setup(tmp_path)
     async with app.run_test(size=(160, 40)) as pilot:
+        async def wait_for(predicate):
+            for _ in range(30):
+                await pilot.pause(0.1)
+                if predicate():
+                    return
+            assert predicate()
+
         await pilot.pause()
         main = app.main_screen
         session = svc.bots.open_private("Test Bot")
-        for n in range(40):
+        for n in range(55):
             message(svc, session, f"line {n}\n\nparagraph")
         await main.open_session(session)
-        await pilot.pause(0.4)
+        await wait_for(lambda: svc.chat.unread_count(session.id) == 0)
         assert svc.chat.unread_count(session.id) == 0
         scroll = main.chat_view.query_one("#message-list")
+        views = list(scroll.query(MessageView))
+        assert views[1].region.y - views[0].region.bottom == 2
         scroll.scroll_to(y=10, animate=False)
         await pilot.pause()
         m = message(svc, session, "stream", status=MessageStatus.STREAMING)
         await main.handle_event(MessageChanged(message=m, is_new=True))
-        await pilot.pause(0.4)
+        await wait_for(lambda: (view := scroll.query(MessageView).last()).message.id == m.id and view.region.height > 0)
         assert svc.chat.unread_count(session.id) == 1
         assert not main.chat_view.at_bottom
+        views = list(scroll.query(MessageView))
+        assert views[-1].region.y - views[-2].region.bottom == 2
+        initial_height = views[-1].region.height
         m = m.model_copy(update={"content": "stream\n" * 50})
         await main.handle_event(MessageChanged(message=m, is_new=False))
-        await pilot.pause()
+        await wait_for(lambda: scroll.query(MessageView).last().region.height > initial_height)
         assert not main.chat_view.at_bottom
+        views = list(scroll.query(MessageView))
+        assert views[-1].region.y - views[-2].region.bottom == 2
         scroll.scroll_end(animate=False)
         await pilot.pause(0.4)
         assert svc.chat.unread_count(session.id) == 0
+        anchor = views[0].message.id
+        scroll.scroll_to(y=0, animate=False)
+        await wait_for(lambda: main.chat_view.read_ready and scroll.query(MessageView).first().message.id < anchor)
+        views = list(scroll.query(MessageView))
+        assert views[0].message.id < anchor
+        assert scroll.scroll_y > 0
+        anchored = next(view for view in views if view.message.id == anchor)
+        assert anchored.region.y == scroll.scrollable_content_region.y
+        assert views[1].region.y - views[0].region.bottom == 2
         app.push_screen(InviteDialog("Invite", "short", tmp_path))
         await pilot.pause()
         m = message(svc, session)
@@ -275,6 +299,7 @@ async def test_social_grouping_width_and_resize(tmp_path):
         assert views[0].query_one(".message-bubble").size.width < 50
         assert views[0].size.height == 2
         assert views[1].size.height == 1
+        assert all(after.region.y - before.region.bottom == 1 for before, after in zip(views, views[1:]))
         sender = views[3].query_one(".message-sender")
         clock = views[3].query_one(".message-time")
         bubble = views[3].query_one(".message-bubble")
@@ -297,6 +322,97 @@ async def test_social_grouping_width_and_resize(tmp_path):
         await pilot.resize_terminal(80, 24)
         await pilot.pause()
         assert main.has_class("-compact")
+
+
+async def test_group_messages_have_one_blank_row(tmp_path):
+    app, svc = setup(tmp_path)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        group = await svc.groups.create(svc.ctx.config.enabled_brokers()[0].name, "Group", None)
+        message(svc, group, "First", sender=svc.me.id)
+        message(svc, group, "Second", sender=svc.me.id)
+        await app.main_screen.open_session(group)
+        await pilot.pause()
+        views = list(app.main_screen.chat_view.query(MessageView))
+        assert len(views) == 3
+        assert views[-1].has_class("-continuation")
+        assert all(after.region.y - before.region.bottom == 1 for before, after in zip(views, views[1:]))
+
+
+async def test_theme_select_preserves_chat_and_restores_after_login(tmp_path, monkeypatch):
+    _, svc = setup(tmp_path)
+    svc.ctx.config.app.theme = "nord"
+    svc.me.theme = "catppuccin-latte"
+    svc.ctx.users.save(svc.me)
+    theme_dir = svc.ctx.paths.user_theme_dir
+    theme_dir.mkdir()
+    (theme_dir / "custom.yaml").write_text('name: zz-custom-theme\nprimary: "#345678"\n', encoding="utf-8")
+    (theme_dir / "nord.yaml").write_text('name: nord\nprimary: "#345678"\n', encoding="utf-8")
+
+    async def offline_start():
+        pass
+
+    def services_for(user, _sink):
+        svc.me = user
+        return svc
+
+    async def login(app, pilot):
+        app.screen.query_one("#login-password", Input).value = "secret-alice"
+        await pilot.click("#login-submit")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        return app.main_screen.query_one("#theme-select", Select)
+
+    monkeypatch.setattr(svc, "start", offline_start)
+    app = TermiChatApp(svc.ctx, services_for)
+    async with app.run_test(size=(80, 24)) as pilot:
+        assert app.theme == "terminal-dark"
+        assert REMOVED_THEMES.isdisjoint(app.available_themes)
+        select = await login(app, pilot)
+        main = app.main_screen
+        session = svc.bots.open_private("Test Bot")
+        for n in range(20):
+            message(svc, session, f"Message {n}")
+        await main.open_session(session)
+        composer = main.query_one(Composer)
+        composer.insert("Unsent draft")
+        scroll = main.query_one("#message-list")
+        scroll.scroll_to(y=8, animate=False)
+        await pilot.pause()
+        original_y = scroll.scroll_y
+        assert original_y > 0
+        user = main.query_one("#user-menu")
+        assert select.region.height == 1 and select.region.right <= user.region.x < user.region.right <= 80
+        assert select.value == app.theme == "terminal-dark"
+
+        await pilot.click("#theme-select")
+        await pilot.pause()
+        assert select.expanded
+        options = select.query_one(OptionList)
+        names = {str(options.get_option_at_index(i).prompt) for i in range(options.option_count)}
+        assert names == app.available_themes.keys()
+        await pilot.press("down", "enter")
+        await pilot.pause()
+        assert app.theme == select.value == "terminal-light"
+        assert svc.ctx.users.get_local().theme == "terminal-light"
+
+        select.focus()
+        await pilot.press("enter", "end", "enter")
+        await pilot.pause()
+        assert app.theme == select.value == "zz-custom-theme"
+        assert composer.text == "Unsent draft"
+        assert main.current.id == session.id
+        assert scroll.scroll_y == original_y
+        main.header.set_requests(123)
+        user.label = "A long local account name"
+        await pilot.resize_terminal(64, 24)
+        await pilot.pause()
+        assert select.region.right <= user.region.x < user.region.right <= 64
+
+    restarted = TermiChatApp(build_context(svc.ctx.paths.root), services_for)
+    async with restarted.run_test(size=(80, 24)) as pilot:
+        select = await login(restarted, pilot)
+        assert restarted.theme == select.value == "zz-custom-theme"
 
 
 async def test_log_controls_and_language_rebuild(tmp_path):

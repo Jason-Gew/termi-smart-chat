@@ -9,6 +9,8 @@ from termi_smart_chat.config.llm_config import BotConfig
     ("deepseek-flash", "deepseek", ("none", "low", "high", "max")),
     ("deepseek-v4-flash", "deepseek", ("none", "low", "high", "max")),
     ("glm-5.3", "glm", ("low", "high", "max")),
+    ("z-ai/glm-5.3-flash", "glm", ("low", "high", "max")),
+    ("z-ai/glm-unknown", "glm", ()),
     ("qwen4-max", "qwen", ("none", "low", "high", "xhigh")),
     ("gpt-6.1-sol", "openai", ("low", "medium", "high", "xhigh", "max")),
     ("unknown", "generic", ()),

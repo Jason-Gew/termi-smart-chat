@@ -27,6 +27,44 @@ Screen {
     width: 1fr;
 }
 
+#header-preferences {
+    dock: right;
+    width: auto;
+    height: 1;
+}
+
+#theme-select {
+    width: 20;
+    height: 1;
+}
+
+#theme-select SelectCurrent #label {
+    text-overflow: ellipsis;
+    text-wrap: nowrap;
+}
+
+#user-menu {
+    max-width: 24;
+}
+
+MainScreen.-compact #app-title,
+MainScreen.-compact #header-spacer {
+    display: none;
+}
+
+MainScreen.-compact AppHeader HeaderButton { margin: 0; }
+MainScreen.-compact #mqtt-status { max-width: 16; }
+MainScreen.-compact #requests { max-width: 12; }
+MainScreen.-compact #theme-select { width: 17; }
+MainScreen.-compact #user-menu { max-width: 16; }
+
+MainScreen.-compact #e2ee-status {
+    width: 1fr;
+    padding: 0;
+    text-overflow: ellipsis;
+    text-wrap: nowrap;
+}
+
 HeaderButton {
     height: 1;
     min-width: 0;

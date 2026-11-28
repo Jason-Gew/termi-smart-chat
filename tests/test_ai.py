@@ -160,11 +160,43 @@ async def test_new_ai_conversation_has_independent_context(tmp_path):
             await svc.journal.close()
 
 
-async def test_session_reasoning_does_not_leak_to_other_chats(tmp_path):
+async def test_session_context_limit_changes_next_request(tmp_path):
+    with FakeLLM() as llm:
+        svc = make_services(tmp_path, llm.base_url, {"Fake Bot": "fake"})
+        bots = svc.bots
+        try:
+            session = bots.new_private("Fake Bot")
+            other = bots.new_private("Fake Bot")
+            assert [part async for part in bots.chat(session.id, "first question")]
+            bots.set_context_messages(session.id, 0)
+            assert bots.context_messages(other.id) == svc.ctx.config.ai.context_messages
+            assert [part async for part in bots.chat(session.id, "without history")]
+            assert [m["content"] for m in llm.requests[-1]["messages"]] == ["Be brief.", "without history"]
+            assert len(svc.chat.list_messages(session.id)) == 4
+
+            bots.set_context_messages(session.id, 2)
+            with pytest.raises(DomainError, match="ai.invalid_context"):
+                bots.set_context_messages(session.id, 101)
+            assert [part async for part in bots.chat(session.id, "with two prior messages")]
+            messages = llm.requests[-1]["messages"]
+            assert [m["role"] for m in messages] == ["system", "user", "assistant", "user"]
+            assert messages[1]["content"] == "without history"
+
+            bots.set_context_messages(session.id, None)
+            assert bots.context_messages(session.id) == svc.ctx.config.ai.context_messages
+            assert [part async for part in bots.chat(session.id, "back to default")]
+            assert llm.requests[-1]["messages"][1]["content"] == "first question"
+        finally:
+            await bots.close()
+            await svc.journal.close()
+
+
+@pytest.mark.parametrize("model,compatibility", [("deepseek-flash", "deepseek"), ("z-ai/glm-5.3-flash", "glm")])
+async def test_session_reasoning_does_not_leak_to_other_chats(tmp_path, model, compatibility):
     with FakeLLM() as llm:
         svc = make_services(tmp_path, llm.base_url, {"Fake Bot": "fake"})
         cfg = svc.ctx.config.ai.bots[0]
-        cfg.model, cfg.compatibility = "deepseek-flash", "deepseek"
+        cfg.model, cfg.compatibility = model, compatibility
         try:
             first = svc.bots.new_private("Fake Bot")
             second = svc.bots.new_private("Fake Bot")
@@ -173,6 +205,10 @@ async def test_session_reasoning_does_not_leak_to_other_chats(tmp_path):
             assert svc.bots.reasoning_effort(second.id) is None
             [part async for part in svc.bots.chat(first.id, "question")]
             assert llm.requests[-1]["reasoning_effort"] == "low"
+            assert llm.requests[-1]["model"] == model
+            svc.bots.set_reasoning_effort(first.id, "high")
+            [part async for part in svc.bots.chat(first.id, "follow-up")]
+            assert llm.requests[-1]["reasoning_effort"] == "high"
             [part async for part in svc.bots.chat(second.id, "another question")]
             assert "reasoning_effort" not in llm.requests[-1]
             svc.bots.set_reasoning_effort(first.id, None)

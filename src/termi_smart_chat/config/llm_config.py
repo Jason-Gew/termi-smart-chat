@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, m
 
 from termi_smart_chat.ai.reasoning import ReasoningEffort
 
+MAX_CONTEXT_MESSAGES = 100
+
 
 class BotType(StrEnum):
     OPENAI_CHAT = "openai_chat"
@@ -43,6 +45,6 @@ class BotConfig(BaseModel):
 class AIConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    context_messages: int = Field(default=20, ge=0, le=100)
+    context_messages: int = Field(default=20, ge=0, le=MAX_CONTEXT_MESSAGES)
     timeout_seconds: int = Field(default=120, ge=5, le=3600)
     bots: list[BotConfig] = []

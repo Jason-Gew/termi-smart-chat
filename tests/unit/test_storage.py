@@ -1,6 +1,7 @@
 """用户、会话、消息和接收日志的存储与查询。"""
 import base64
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -37,6 +38,10 @@ def test_tables_match_ddl(tmp_path):
     journal_conn = sqlite3.connect(tmp_path / "journal.db")
     actual = {t: [r[1] for r in (journal_conn if t == "receive_journal" else conn).execute(f"PRAGMA table_info({t})")] for t in expected}
     assert actual == expected
+    assert conn.execute("PRAGMA user_version").fetchone() == (1,)
+    assert journal_conn.execute("PRAGMA user_version").fetchone() == (1,)
+    assert not (tmp_path / "backups").exists()
+    conn.close()
     journal_conn.close()
     journal.dispose()
     engine.dispose()
@@ -106,11 +111,17 @@ async def test_journal_write_recover(tmp_path):
     assert jid != jid2 and jid.isdigit() and jid2.isdigit()
     await j.append_state(jid2, JournalState(type=JournalStateType.COMPLETED))
     await j.close()
+    with closing(sqlite3.connect(tmp_path / "journal.db")) as conn:
+        conn.execute("PRAGMA user_version=0")
 
     j2 = _journal(tmp_path)
     entries = [e async for e in j2.recover()]
     assert [e.journal_id for e in entries] == [jid]
     assert entries[0].incoming.recovered and entries[0].incoming.payload == b"{}"
+    backup, = (tmp_path / "backups").glob("journal-*.db")
+    with closing(sqlite3.connect(backup)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (0,)
+        assert conn.execute("SELECT payload FROM receive_journal WHERE id=?", (jid,)).fetchone() == (b"{}",)
     await j2.append_state(jid, JournalState(type=JournalStateType.WAITING_KEY, group_uuid="g", key_version=2))
     await j2.close()
     j3 = _journal(tmp_path)

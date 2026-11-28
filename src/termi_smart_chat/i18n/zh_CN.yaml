@@ -28,6 +28,7 @@ header:
   no_session: 未选择会话
   requests: "待处理 ({count})"
   lang: "[EN | ZH]"
+  theme: 选择主题
 
 menu:
   new_chat: 新建私聊
@@ -38,7 +39,6 @@ menu:
   requests: 待处理
   info: 信息栏
   quit: 退出
-  theme: 主题
   change_password: 修改密码
   user_menu: 账号
 
@@ -204,7 +204,6 @@ dialog:
   old_password: 当前密码
   new_password: 新密码
   password_changed: 密码已修改
-  theme_title: 选择主题
 
 notice:
   waiting_expired: 有一条等待群密钥的消息已过期。
@@ -313,6 +312,10 @@ ai:
   stop: "停止"
   default: "配置默认值"
   context_hint: "会话 {session} · 最多携带 {count} 条历史"
+  context: "设置上下文"
+  context_count: "历史消息条数"
+  context_settings_hint: "可填 0–{max_count}。填 0 跳过历史，留空恢复配置默认值（{default} 条）。从当前会话的下一条请求生效，重启后恢复默认值。"
+  invalid_context: "请输入 0–{max_count} 之间的整数，或留空。"
   empty_context: "新对话（无历史上下文）"
   unsupported_reasoning: "此模型不支持所选推理强度"
   phase_thinking: "正在等待模型／思考中…"

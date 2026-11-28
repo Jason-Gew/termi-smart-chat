@@ -8,7 +8,7 @@ readme = "README.md"
 authors = [{name = "Medivh-Diary", email = ""}]
 
 dependencies = [
-    "httpx>=0.28.1",
+    "httpx>=0.29.0",
     "psutil>=7.2.2",
     "loguru>=0.8.0",
     "paho-mqtt>=2.2.0",
@@ -18,7 +18,7 @@ dependencies = [
     "pydantic-settings>=2.16.3",
     "textual>=8.2.8",
     "cryptography>=50.0.2",
-    "openai>=3.59.0",
+    "openai>=3.60.0",
     "qrcode>=8.2",
     "zxing-cpp>=3.2.0",
     "pillow>=13.0.0",

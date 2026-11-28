@@ -119,7 +119,7 @@ async def test_streamed_markdown_reference_and_session_switch(tmp_path):
 async def test_reasoning_selector_filters_by_model(tmp_path, monkeypatch):
     app, svc = setup(tmp_path)
     cfg = svc.ctx.config.ai.bots[0]
-    cfg.model, cfg.compatibility = "glm-5.3", "glm"
+    cfg.model, cfg.compatibility = "z-ai/glm-5.3-flash", "glm"
     async with app.run_test(size=(160, 40)) as pilot:
         await pilot.pause()
         main = app.main_screen
@@ -136,6 +136,39 @@ async def test_reasoning_selector_filters_by_model(tmp_path, monkeypatch):
         assert svc.bots.reasoning_effort(session.id) == "low"
         assert "low" not in str(main.query_one("#chat-subtitle", Label).render())
         assert t("info.reasoning", effort="low") in [str(label.render()) for label in main.info_panel.query(Label)]
+
+
+async def test_context_settings_and_toolbar_themes(tmp_path):
+    from textual.widgets import Input
+
+    app, svc = setup(tmp_path)
+    async with app.run_test(size=(160, 40)) as pilot:
+        await pilot.pause()
+        main = app.main_screen
+        session = svc.bots.open_private("Test Bot")
+        await main.open_session(session)
+        actions = main.query_one("#ai-actions")
+        for theme in ("terminal-light", "terminal-dark"):
+            app.theme = theme
+            await pilot.pause()
+            background = actions.background_colors[1]
+            assert background != main.query_one("#message-list").background_colors[1]
+            assert all(button.background_colors[1] == background for button in actions.query(Button))
+
+        await pilot.click("#btn-ai-context")
+        field = app.screen.query_one("#field-count", Input)
+        assert field.value == str(svc.ctx.config.ai.context_messages)
+        field.value = "0"
+        await pilot.click("#ok")
+        await pilot.pause()
+        assert svc.bots.context_messages(session.id) == 0
+        assert t("info.context", count=0) in [str(label.render()) for label in main.info_panel.query(Label)]
+
+        await pilot.click("#btn-ai-context")
+        app.screen.query_one("#field-count", Input).value = ""
+        await pilot.click("#ok")
+        await pilot.pause()
+        assert svc.bots.context_messages(session.id) == svc.ctx.config.ai.context_messages
 
 
 async def test_stop_and_new_chat_during_search(tmp_path):

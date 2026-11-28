@@ -167,6 +167,7 @@ class InfoPanel(VerticalScroll):
             _line(t("info.model", model=model)),
             _line(t("info.host", host=host)),
             _line(t("info.context", count=context)),
+            _button(t("ai.context"), "btn-ai-context"),
             _line(t("info.reasoning", effort=reasoning)),
             _line(t("info.status", status=t("info.generating") if generating else t("info.idle")),
                   "-streaming" if generating else "-muted"),

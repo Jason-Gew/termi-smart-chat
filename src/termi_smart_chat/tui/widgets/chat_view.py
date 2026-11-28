@@ -19,7 +19,7 @@ from termi_smart_chat.tui.format import clean_text, format_date, format_size, fo
 from termi_smart_chat.tui.widgets.file_name import FileName
 
 MENTION_RE = re.compile(r"@([^\s@]*)$")
-# 同一发送者、同一天、间隔不超过 1 分钟的普通消息并成一组。
+
 GROUP_GAP = timedelta(minutes=1)
 
 
@@ -339,7 +339,7 @@ class ChatView(Vertical):
         scroll = self.query_one("#message-list", VerticalScroll)
         if self.at_bottom:
             self.query_one("#jump-latest").add_class("-hidden")
-        if value <= 0 and scroll.max_scroll_y > 0 and self._can_load_more and not self._loading:
+        if value <= 0 < scroll.max_scroll_y and self._can_load_more and not self._loading:
             self._loading = True
             self.post_message(self.LoadMore())
 
@@ -447,13 +447,13 @@ class ChatView(Vertical):
         if anchor is not None:
             target = next((v for v in scroll.query(MessageView) if v.message.id == anchor), None)
             if target is not None:
-                self.call_after_refresh(scroll.scroll_to_widget, target, animate=False, top=True)
+                self.call_after_refresh(lambda: scroll.scroll_to(y=target.virtual_region.y, animate=False, immediate=True))
         else:
             self.call_after_refresh(scroll.anchor)
-        self._loading = False
         self.call_after_refresh(self._ready)
 
     def _ready(self) -> None:
+        self._loading = False
         self.read_ready = True
 
     def _group_messages(self) -> None:

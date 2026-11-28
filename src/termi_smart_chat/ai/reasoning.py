@@ -30,7 +30,10 @@ _PROFILE_EFFORTS = {
 
 
 def reasoning_options(model: str, compatibility: str) -> tuple[ReasoningEffort, ...]:
-    if model.lower() not in _MODEL_PROFILES.get(compatibility, set()):
+    model_id = model.lower()
+    if compatibility == "glm":
+        model_id = model_id.removeprefix("z-ai/")
+    if model_id not in _MODEL_PROFILES.get(compatibility, set()):
         return ()
     return _PROFILE_EFFORTS[compatibility]
 

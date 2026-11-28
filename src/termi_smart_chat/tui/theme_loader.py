@@ -8,6 +8,19 @@ from textual.theme import Theme
 
 BUILTIN_DIR = Path(__file__).parent / "themes"
 DEFAULT_THEME = "terminal-dark"
+REMOVED_THEMES = frozenset({
+    "catppuccin-frappe",
+    "catppuccin-latte",
+    "catppuccin-macchiato",
+    "catppuccin-mocha",
+    "gruvbox",
+    "nord",
+    "rose-pine",
+    "rose-pine-dawn",
+    "rose-pine-moon",
+    "solarized-dark",
+    "solarized-light",
+})
 
 
 class ThemeConfig(BaseModel):
@@ -40,6 +53,8 @@ def _load_dir(app: App, directory: Path, builtin: bool) -> list[tuple[str, str]]
     for path in sorted(directory.glob("*.yaml")):
         try:
             config = ThemeConfig.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+            if config.name in REMOVED_THEMES:
+                raise ValueError(f"theme {config.name} is no longer available")
             if config.name in app.available_themes:
                 raise ValueError(f"duplicate theme name {config.name}")
             app.register_theme(config.to_theme())
@@ -53,5 +68,7 @@ def _load_dir(app: App, directory: Path, builtin: bool) -> list[tuple[str, str]]
 
 
 def register_themes(app: App, user_dir: Path) -> list[tuple[str, str]]:
+    for name in REMOVED_THEMES:
+        app.unregister_theme(name)
     _load_dir(app, BUILTIN_DIR, builtin=True)
     return _load_dir(app, user_dir, builtin=False)

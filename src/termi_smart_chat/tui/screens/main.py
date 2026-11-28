@@ -14,6 +14,7 @@ from textual.widgets import Button, Label
 from termi_smart_chat import i18n
 from termi_smart_chat.ai.base import BotService
 from termi_smart_chat.ai.reasoning import reasoning_options
+from termi_smart_chat.config.llm_config import MAX_CONTEXT_MESSAGES
 from termi_smart_chat.i18n import t
 from termi_smart_chat.model.events import (
     AIProgressChanged, BrokerStatusChanged, ContactsChanged, MessageChanged, Notice, PendingRequestsChanged, PresenceChanged,
@@ -478,7 +479,7 @@ class MainScreen(Screen):
             self.query_one("#btn-ai-reasoning", Button).disabled = generating or not reasoning_options(cfg.model, cfg.compatibility)
             self._show_ai_progress()
             await self.info_panel.show_ai(name, cfg.model, urlparse(cfg.base_url).hostname or cfg.base_url,
-                                          self.s.ctx.config.ai.context_messages, self.bots.is_generating(session.id),
+                                          self.bots.context_messages(session.id), generating,
                                           reasoning=effort or t("ai.default"))
         else:
             await self.info_panel.show_empty()
@@ -659,6 +660,31 @@ class MainScreen(Screen):
                 self._notify_error(exc)
 
     @work(group="ai-actions", exclusive=True)
+    async def _ai_context(self) -> None:
+        session = self.current
+        if not self.bots or not session or session.type != SessionType.AI:
+            return
+        try:
+            current_count = self.bots.context_messages(session.id)
+            result = await self._ask(FormDialog(
+                t("ai.context"), [FormField("count", t("ai.context_count"), value=str(current_count))],
+                t("dialog.confirm"), hint=t("ai.context_settings_hint", max_count=MAX_CONTEXT_MESSAGES,
+                                           default=self.s.ctx.config.ai.context_messages),
+            ))
+            if result is None:
+                return
+            raw_count = result["count"].strip()
+            try:
+                count = int(raw_count) if raw_count else None
+            except ValueError:
+                raise DomainError("ai.invalid_context", max_count=MAX_CONTEXT_MESSAGES) from None
+            self.bots.set_context_messages(session.id, count)
+            if self.current and self.current.id == session.id:
+                await self._refresh_current()
+        except DomainError as exc:
+            self._notify_error(exc)
+
+    @work(group="ai-actions", exclusive=True)
     async def _ai_reasoning(self) -> None:
         session = self.current
         if not self.bots or not session or session.type != SessionType.AI:
@@ -690,7 +716,7 @@ class MainScreen(Screen):
             "btn-group-invite": self._group_invite, "btn-announcement": self._announcement,
             "btn-leave": self._leave, "btn-add-bot": self._add_bot,
             "btn-ai-new": self.action_new_ai_chat, "btn-ai-history": self._ai_history,
-            "btn-ai-reasoning": self._ai_reasoning,
+            "btn-ai-reasoning": self._ai_reasoning, "btn-ai-context": self._ai_context,
         }
         if button_id in simple:
             simple[button_id]()
@@ -746,17 +772,12 @@ class MainScreen(Screen):
     @work
     async def _user_menu(self) -> None:
         choice = await self._ask(SelectDialog(t("menu.user_menu"), [
-            (t("upgrade.layout"), "layout"), (t("upgrade.remark"), "remark"), (t("menu.theme"), "theme"), (t("menu.change_password"), "password"),
+            (t("upgrade.layout"), "layout"), (t("upgrade.remark"), "remark"), (t("menu.change_password"), "password"),
             (t("menu.my_invite"), "invite"), (t("menu.quit"), "quit")]))
         if choice == "layout":
             self._layout_settings()
         elif choice == "remark":
             self._remark_current() if self.current and self.current.type == SessionType.GROUP else self._remark_contact()
-        elif choice == "theme":
-            name = await self._ask(SelectDialog(t("dialog.theme_title"),
-                                                [(n, n) for n in sorted(self.app.available_themes)]))
-            if name:
-                self.app.theme = name
         elif choice == "password":
             values = await self._ask(FormDialog(t("dialog.password_title"), [
                 FormField("old", t("dialog.old_password"), password=True),

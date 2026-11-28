@@ -477,7 +477,6 @@
 .message-status { width: auto; }
 /* 对方时间紧跟名字，间隔一个 tab，不随正文或文件名拉长。 */
 .message-time { padding-left: 8; }
-.message.-continuation { margin-top: 0; }
 .message.-continuation .message-sender { visibility: hidden; }
 .message.-continuation .message-meta { dock: right; width: 7; }
 .message.-continuation .message-sender { display: none; }
@@ -489,6 +488,7 @@
 .message-status:empty { display: none; }
 .message-body MarkdownParagraph { margin: 0 0 1 0; }
 .message-body MarkdownParagraph:last-child { margin-bottom: 0; }
+ChatView.-ai .message { margin-top: 2; }
 ChatView.-ai .message-spacer { display: none; }
 ChatView.-ai .message-bubble { width: 100%; max-width: 110; background: $background; }
 ChatView.-ai .message.-self .message-bubble { background: $primary-muted; }
@@ -522,6 +522,7 @@ MainScreen.-compact #btn-file, MainScreen.-compact #btn-send { min-width: 4; }
 #ai-actions {
     height: 1;
     padding: 0 1;
+    background: $primary-muted;
 }
 #ai-actions Button {
     width: 1fr;
@@ -529,8 +530,11 @@ MainScreen.-compact #btn-file, MainScreen.-compact #btn-send { min-width: 4; }
     height: 1;
     margin: 0;
     padding: 0 1;
+    border: none;
+    min-height: 1;
+    background: transparent;
+    color: $foreground;
 }
-#ai-actions Button { border: none; min-height: 1; }
 #ai-actions Button:hover { background: $surface; text-style: bold; }
 #ai-actions Button:focus { text-style: bold reverse; }
 #ai-actions Button:disabled { text-opacity: 40%; text-style: dim; }

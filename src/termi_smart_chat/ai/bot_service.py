@@ -9,7 +9,7 @@ from termi_smart_chat.ai.base import AIChatRequest, AIError, AIIncomplete, AIPro
 from termi_smart_chat.ai.openai_chat import create_provider
 from termi_smart_chat.ai.reasoning import reasoning_options
 from termi_smart_chat.config.app_config import AppConfig
-from termi_smart_chat.config.llm_config import AIConfig, BotConfig
+from termi_smart_chat.config.llm_config import MAX_CONTEXT_MESSAGES, AIConfig, BotConfig
 from termi_smart_chat.i18n import t
 from termi_smart_chat.model.events import AIProgressChanged, MessageChanged, SessionChanged
 from termi_smart_chat.model.exception import DomainError
@@ -48,6 +48,7 @@ class LocalBotService(BotService):
         self._provider_factory = provider_factory
         self._providers: dict[tuple[str, str | None], AIProvider] = {}
         self._reasoning: dict[int, str | None] = {}
+        self._context_messages: dict[int, int] = {}
         self._private: dict[int, asyncio.Task] = {}
         self._group_tasks: set[asyncio.Task] = set()
         self._group_locks: dict[tuple[int, str], asyncio.Lock] = {}
@@ -128,6 +129,7 @@ class LocalBotService(BotService):
         await self.cancel(session_id)
         self._sessions.delete(session_id)
         self._reasoning.pop(session_id, None)
+        self._context_messages.pop(session_id, None)
         self._sink.emit(SessionChanged(session_id=session_id))
 
     def reasoning_effort(self, session_id: int) -> str | None:
@@ -150,6 +152,20 @@ class LocalBotService(BotService):
         task = self._private.get(session_id)
         return task is not None and not task.done()
 
+    def context_messages(self, session_id: int) -> int:
+        self._session_bot(session_id)
+        return self._context_messages.get(session_id, self._config.ai.context_messages)
+
+    def set_context_messages(self, session_id: int, count: int | None) -> None:
+        self._session_bot(session_id)
+        if count is None:
+            self._context_messages.pop(session_id, None)
+        elif 0 <= count <= MAX_CONTEXT_MESSAGES:
+            self._context_messages[session_id] = count
+        else:
+            raise DomainError("ai.invalid_context", max_count=MAX_CONTEXT_MESSAGES)
+        self._sink.emit(SessionChanged(session_id=session_id))
+
     async def chat(self, session_id: int, content: str) -> AsyncIterator[str]:
         session = self._sessions.get(session_id)
         if session is None or session.type != SessionType.AI:
@@ -166,9 +182,7 @@ class LocalBotService(BotService):
             raise DomainError("error.empty_message")
 
         trigger = self._new_message(session, self._me.id, content, MessageStatus.SENT)
-        turns = self._private_turns(session, bot_user, cfg)
-        if not any(t.message_id == trigger.id for t in turns):
-            turns.append(ChatTurn(role="user", content=content, message_id=trigger.id))
+        turns = self._private_turns(session, bot_user, cfg, trigger)
         reply = self._new_message(session, bot_user.id, "", MessageStatus.STREAMING)
         deltas: asyncio.Queue[str | None] = asyncio.Queue()
         task = asyncio.create_task(self._generate(cfg, turns, reply, deltas), name=f"ai-{session_id}")
@@ -190,14 +204,16 @@ class LocalBotService(BotService):
             del self._private[session_id]
         self._sink.emit(SessionChanged(session_id=session_id))
 
-    def _private_turns(self, session: Session, bot: User, cfg: BotConfig) -> list[ChatTurn]:
+    def _private_turns(self, session: Session, bot: User, cfg: BotConfig, trigger: Message) -> list[ChatTurn]:
         turns = [ChatTurn(role="system", content=cfg.system_prompt)] if cfg.system_prompt else []
-        history = self._messages.list_recent(session.id, self._config.ai.context_messages)
+        count = self._context_messages.get(session.id, self._config.ai.context_messages)
+        history = self._messages.list_recent(session.id, count, before_id=trigger.id) if count else []
         for m in history:
             if m.type != MessageType.TEXT or m.status not in CONTEXT_STATUSES or not m.content.strip():
                 continue
             turns.append(ChatTurn(role="assistant" if m.sender_user_id == bot.id else "user", content=m.content,
                                   message_id=m.id))
+        turns.append(ChatTurn(role="user", content=trigger.content, message_id=trigger.id))
         return turns
 
     async def cancel(self, session_id: int) -> None:
