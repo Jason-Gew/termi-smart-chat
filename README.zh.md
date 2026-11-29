@@ -86,7 +86,7 @@
 
 - **Python `>= 3.14`**
 - **[uv](https://docs.astral.sh/uv/)**（推荐）或 `pip`
-- **操作系统**：Windows、macOS 或 Linux *（Linux 上用默认应用打开已接收文件需要桌面环境与 `xdg-open`）*
+- **操作系统**：Windows、macOS 或 Linux *（Linux 上用默认应用打开文件需要桌面环境与 `xdg-open`）*
 
 ### 核心依赖
 
@@ -166,7 +166,7 @@ sequenceDiagram
 
 ### 3. 开启 AI 联网搜索
 
-在 `config/config.yaml` 中填写 Tavily API Key，并同时打开全局开关 `web_search.enabled: true` 与目标 Bot 的 `web_search: true`，重启生效：
+在 `config/config.yaml` 中填写 [Tavily](https://app.tavily.com/home) API Key，并同时打开全局开关 `web_search.enabled: true` 与目标 Bot 的 `web_search: true`，重启生效：
 
 ```yaml
 ai:

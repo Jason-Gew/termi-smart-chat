@@ -86,7 +86,7 @@ Switch themes anytime from the top-right selector, or define custom themes under
 
 - **Python `>= 3.14`**
 - **[uv](https://docs.astral.sh/uv/)** (recommended) or `pip`
-- **OS**: Windows, macOS, or Linux *(on Linux, opening downloaded files with the default viewer requires a desktop environment with `xdg-open`)*
+- **OS**: Windows, macOS, or Linux *(on Linux, opening downloaded files requires a desktop environment with `xdg-open`)*
 
 ### Core Dependencies
 
@@ -166,7 +166,7 @@ sequenceDiagram
 
 ### 3. Enable AI Web Search
 
-Add your Tavily API key and enable `web_search` globally and on any target Bot in `config/config.yaml`, then restart:
+Add your [Tavily](https://app.tavily.com/home) API key and enable `web_search` globally and on any target Bot in `config/config.yaml`, then restart:
 
 ```yaml
 ai:
