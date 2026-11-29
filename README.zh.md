@@ -1,6 +1,6 @@
 # termi-smart-chat
 
-[![构建状态](https://img.shields.io/github/actions/workflow/status/Jason-Gew/termi-smart-chat/python-app.yml?branch=main&label=build)](https://github.com/Jason-Gew/termi-smart-chat/actions/workflows/python-app.yml)
+[![构建状态](https://github.com/Jason-Gew/termi-smart-chat/actions/workflows/python-app.yml/badge.svg?branch=main)](https://github.com/Jason-Gew/termi-smart-chat/actions/workflows/python-app.yml)
 ![Python](https://img.shields.io/badge/python-%3E%3D3.14-3776AB?logo=python&logoColor=white)
 [![许可证](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
 ![平台](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
@@ -18,6 +18,9 @@
 - **端到端加密私聊与团队群聊**：依托自建或受控 MQTT 5.0 Broker 转发密文，中继服务器全程无法读取任何消息内容。
 - **多 LLM 协作工作台**：既可与 OpenAI、DeepSeek、GLM、Qwen 或本地 OpenAI 兼容模型 1 对 1 对话，也可在 **本地纯 AI 群**（免配 Broker）或 **加密团队群** 中通过 `@Bot` 让多个模型同台讨论、交叉评审。
 - **沉浸式终端体验**：流式 Markdown 渲染与代码块一键复制、带来源引用的 AI 联网搜索、加密文件与剪贴板图片收发，以及中英文界面实时切换。
+
+> [!NOTE]
+> **桌面 GUI 版本预告**：作者后续也将推出基于 **PySide6** 的原生桌面 GUI 版本，敬请期待！
 
 ## 目录
 
@@ -65,17 +68,17 @@
 
 ## 主题展示
 
-可在界面右上角下拉框随时切换主题，或在 `config/themes/*.yaml` 中编写自定义配色。以下展示 4 款精选内置主题及对应核心功能场景：
+可在界面右上角下拉框随时切换主题，或在 `config/themes/*.yaml` 中编写自定义配色。以下展示 4 款精选内置主题（**2 深色 + 2 亮色**）及对应核心功能场景：
 
-| **`ansi-dark`** — 点对点 E2EE 单聊 | **`tokyo-night`** — 多模型加密群聊 |
+| **`ansi-dark`**（深色）— 点对点 E2EE 单聊 | **`tokyo-night`**（深色）— 多模型加密群聊 |
 | :---: | :---: |
 | ![ansi-dark 主题](doc/images/theme-ansi-dark-zh.png) | ![tokyo-night 主题](doc/images/theme-tokyo-night-zh.png) |
 | 默认经典终端深色配色，展示 PSK 已确认的加密单聊、文件传输卡片与引用回复。 | 蓝紫夜色深色主题，展示人类成员与多个 AI Bot 在加密群聊中通过 `@Bot` 协同评审。 |
 
-| **`terminal-light`** — AI 单聊与联网搜索 | **`dracula`** — 纯 AI 模式与本地多模型群 |
+| **`terminal-light`**（亮色）— AI 单聊、联网搜索与代码块 | **`atom-one-light`**（亮色）— Markdown 表格与 AI 分析 |
 | :---: | :---: |
-| ![terminal-light 主题](doc/images/theme-terminal-light-zh.png) | ![dracula 主题](doc/images/theme-dracula-zh.png) |
-| 内置清爽浅色主题，展示 AI 联网搜索来源引用、可一键复制的代码块及推理强度栏。 | 经典高对比深色主题，展示免 Broker 的「纯 AI 模式」与三模型圆桌协作群聊。 |
+| ![terminal-light 主题](doc/images/theme-terminal-light-zh.png) | ![atom-one-light 主题](doc/images/theme-atom-oone-light-zh.png) |
+| 内置清爽亮色主题，展示 AI 联网搜索来源引用、可一键复制的代码块及推理强度栏。 | 清爽明亮浅色主题（真实终端实拍），展示结构化 Markdown 表格与联网交叉核对分析。 |
 
 ## 安装与依赖
 

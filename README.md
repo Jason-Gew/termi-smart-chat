@@ -1,6 +1,6 @@
 # termi-smart-chat
 
-[![Build](https://img.shields.io/github/actions/workflow/status/Jason-Gew/termi-smart-chat/python-app.yml?branch=main&label=build)](https://github.com/Jason-Gew/termi-smart-chat/actions/workflows/python-app.yml)
+[![Build](https://github.com/Jason-Gew/termi-smart-chat/actions/workflows/python-app.yml/badge.svg?branch=main)](https://github.com/Jason-Gew/termi-smart-chat/actions/workflows/python-app.yml)
 ![Python](https://img.shields.io/badge/python-%3E%3D3.14-3776AB?logo=python&logoColor=white)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
@@ -18,6 +18,9 @@ English | [简体中文](README.zh.md)
 - **End-to-End Encrypted 1-on-1 & Group Chat**: Communicate privately across your own MQTT 5.0 broker(s) where relays only ever see opaque ciphertext.
 - **Multi-LLM Collaboration Workspace**: Chat privately with OpenAI, DeepSeek, GLM, Qwen, or local OpenAI-compatible models—or bring multiple AI Bots together into a **Local AI Group** (no broker needed) or an **E2EE Team Group** via `@Bot` mentions.
 - **Stay in the Terminal**: Streaming Markdown with one-click code copy, live Web Search with citations, encrypted file & clipboard image sharing, and bilingual (`EN` / `ZH`) UI switching.
+
+> [!NOTE]
+> **Desktop GUI Coming Soon**: A native desktop GUI version built with **PySide6** is also planned by the author. Stay tuned!
 
 ## Table of Contents
 
@@ -65,17 +68,17 @@ For the complete cryptographic design and threat-model boundaries, see [Security
 
 ## Theme Showcase
 
-Switch themes anytime from the top-right selector, or define custom themes under `config/themes/*.yaml`. Below are 4 curated built-in themes showcasing core workflows:
+Switch themes anytime from the top-right selector, or define custom themes under `config/themes/*.yaml`. Below are 4 curated built-in themes (**2 dark + 2 light**) showcasing core workflows:
 
-| **`ansi-dark`** — 1-on-1 E2EE Direct Chat | **`tokyo-night`** — Multi-LLM E2EE Group |
+| **`ansi-dark`** (Dark) — 1-on-1 E2EE Direct Chat | **`tokyo-night`** (Dark) — Multi-LLM E2EE Group |
 | :---: | :---: |
 | ![ansi-dark theme](doc/images/theme-ansi-dark-en.png) | ![tokyo-night theme](doc/images/theme-tokyo-night-en.png) |
 | Default classic terminal palette. Shows PSK-confirmed E2EE chat, encrypted file transfer, and quote replies. | Deep blue-violet palette. Shows humans and multiple AI Bots collaborating in an E2EE group via `@Bot`. |
 
-| **`terminal-light`** — AI Chat & Web Search | **`dracula`** — Pure AI Mode & Local AI Group |
+| **`terminal-light`** (Light) — AI Chat, Web Search & Code | **`atom-one-light`** (Light) — Markdown Tables & AI Analysis |
 | :---: | :---: |
-| ![terminal-light theme](doc/images/theme-terminal-light-en.png) | ![dracula theme](doc/images/theme-dracula-en.png) |
-| Built-in crisp light palette. Shows AI Web Search citations, copyable code fences, and reasoning controls. | High-contrast dark palette. Shows zero-broker Pure AI Mode with 3 LLMs debating in a Local AI Group. |
+| ![terminal-light theme](doc/images/theme-terminal-light-en.png) | ![atom-one-light theme](doc/images/theme-atom-oone-light-en.png) |
+| Built-in crisp light palette. Shows AI Web Search citations, copyable code fences, and reasoning controls. | Clean daylight palette (real terminal capture). Shows structured Markdown tables and AI research summaries. |
 
 ## Install
 
