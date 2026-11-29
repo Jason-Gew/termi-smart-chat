@@ -374,9 +374,6 @@ async def test_compact_ai_toolbar_and_animated_status(tmp_path, size, language):
             await pilot.pause()
             assert status.region.y == status_y
             assert t("ai.phase_searching") in str(status.render())
-            if language == "zh_CN":
-                from tests.tui.test_upgrade import capture
-                capture(app, f"ai-controls-{size[0]}")
             other = svc.bots.new_private("Test Bot")
             await main.open_session(other)
             await pilot.pause()

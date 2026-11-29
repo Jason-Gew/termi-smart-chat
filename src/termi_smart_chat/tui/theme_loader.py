@@ -6,21 +6,11 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from textual.app import App
 from textual.theme import Theme
 
+from termi_smart_chat.model.constant import DEFAULT_THEME, REMOVED_THEMES
+
+__all__ = ["BUILTIN_DIR", "DEFAULT_THEME", "REMOVED_THEMES", "ThemeConfig", "register_themes"]
+
 BUILTIN_DIR = Path(__file__).parent / "themes"
-DEFAULT_THEME = "terminal-dark"
-REMOVED_THEMES = frozenset({
-    "catppuccin-frappe",
-    "catppuccin-latte",
-    "catppuccin-macchiato",
-    "catppuccin-mocha",
-    "gruvbox",
-    "nord",
-    "rose-pine",
-    "rose-pine-dawn",
-    "rose-pine-moon",
-    "solarized-dark",
-    "solarized-light",
-})
 
 
 class ThemeConfig(BaseModel):

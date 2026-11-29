@@ -1,3 +1,5 @@
+from typing import override
+
 from loguru import logger
 
 from termi_smart_chat.model.exception import AuthError
@@ -36,9 +38,11 @@ class LocalAuthService(AuthService):
         self._ids = ids
         self._identity: IdentityKeys | None = None
 
+    @override
     def is_registered(self) -> bool:
         return self._users.get_local() is not None
 
+    @override
     def register(self, name: str, password: str, password_hint: str | None = None) -> User:
         name = name.strip()
         if not name:
@@ -61,6 +65,7 @@ class LocalAuthService(AuthService):
         logger.info("local user registered")
         return user
 
+    @override
     def login(self, password: str) -> User:
         user = self._users.get_local()
         if user is None:
@@ -72,11 +77,13 @@ class LocalAuthService(AuthService):
         logger.info("local user logged in")
         return user
 
+    @override
     def identity(self) -> IdentityKeys:
         if self._identity is None:
             raise AuthError("error.not_logged_in")
         return self._identity
 
+    @override
     def change_password(self, old_password: str, new_password: str) -> None:
         check_password(new_password)
         self._keystore.change_password(old_password, new_password)

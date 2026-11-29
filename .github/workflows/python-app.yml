@@ -1,4 +1,4 @@
-name: Python 3.14
+name: build
 
 on:
   push:

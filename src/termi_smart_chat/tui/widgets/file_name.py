@@ -1,6 +1,7 @@
 from rich.cells import cell_len
 from textual.widgets import Label
 
+from termi_smart_chat.model import constant
 from termi_smart_chat.tui.format import clean_text
 
 
@@ -8,7 +9,7 @@ def middle_ellipsis(text: str, width: int) -> str:
     if cell_len(text) <= width:
         return text
     if width <= 1:
-        return "…" if width else ""
+        return constant.SYMBOL_ELLIPSIS if width else ""
     tail_budget = min(max(4, width // 3), width - 1)
     tail = ""
     for char in reversed(text):
@@ -20,7 +21,7 @@ def middle_ellipsis(text: str, width: int) -> str:
         if cell_len(head + char) > width - 1 - cell_len(tail):
             break
         head += char
-    return head + "…" + tail
+    return head + constant.SYMBOL_ELLIPSIS + tail
 
 
 class FileName(Label):

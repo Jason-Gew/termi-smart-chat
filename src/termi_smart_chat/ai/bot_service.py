@@ -21,6 +21,7 @@ from termi_smart_chat.repository.base import MessageRepository, SessionRepositor
 from termi_smart_chat.service.base import ChatService, EventSink, GroupService
 from termi_smart_chat.util.id_generator import Snowflake, new_message_uuid, new_uuid4
 from termi_smart_chat.util.logging import message_context, sanitize
+from termi_smart_chat.util.mentions import member_handle
 from termi_smart_chat.util.time import utc_now
 from termi_smart_chat.util.topics import bot_uuid
 
@@ -174,7 +175,7 @@ class LocalBotService(BotService):
             raise DomainError("ai.invalid_context", max_count=MAX_CONTEXT_MESSAGES)
         self._sink.emit(SessionChanged(session_id=session_id))
 
-    async def chat(self, session_id: int, content: str) -> AsyncIterator[str]:
+    async def chat(self, session_id: int, content: str, reply_to: str | None = None) -> AsyncIterator[str]:
         session = self._sessions.get(session_id)
         if session is None or session.type != SessionType.AI:
             raise DomainError("error.session_not_found")
@@ -189,7 +190,7 @@ class LocalBotService(BotService):
         if not content.strip():
             raise DomainError("error.empty_message")
 
-        trigger = self._new_message(session, self._me.id, content, MessageStatus.SENT)
+        trigger = self._new_message(session, self._me.id, content, MessageStatus.SENT, reply_to=reply_to)
         turns = self._private_turns(session, bot_user, cfg, trigger)
         reply = self._new_message(session, bot_user.id, "", MessageStatus.STREAMING)
         deltas: asyncio.Queue[str | None] = asyncio.Queue()
@@ -312,8 +313,9 @@ class LocalBotService(BotService):
 
     # ---------------------------- Groups ---------------------------- #
 
-    async def request_join(self, group_session_id: int, bot_name: str) -> None:
-        await self._groups.request_bot_join(group_session_id, bot_name)
+    async def request_join(self, group_session_id: int, bot_name: str, *,
+                           preferred_alias: str | None = None) -> None:
+        await self._groups.request_bot_join(group_session_id, bot_name, preferred_alias=preferred_alias)
 
     async def on_group_message(self, session: Session, message: Message) -> None:
         if session.type != SessionType.GROUP or session.status != SessionStatus.ACTIVE:
@@ -325,10 +327,25 @@ class LocalBotService(BotService):
         sender = self._users.get(message.sender_user_id)
         if sender is None or sender.type == UserType.BOT:
             return
-        members = {user.id: (user, member) for user, member in self._groups.members(session.id)}
+        member_pairs = self._groups.members(session.id)
+        users_by_id = {user.id: user for user, _ in member_pairs}
+        members = {user.id: (user, member) for user, member in member_pairs}
         reset_target = group_reset_target(message.content)
-        mentions = ([user.uuid for user, _ in members.values() if user.name == reset_target]
-                    if reset_target is not None else message.mentions)
+        if message.mentions:
+            mentions = message.mentions
+        elif reset_target is not None:
+            mentions = [
+                user.uuid for user, member in member_pairs
+                if member.role == MemberRole.BOT
+                and member_handle(user, member, member_pairs, users_by_id).casefold() == reset_target.casefold()
+            ]
+            if not mentions:
+                mentions = [
+                    user.uuid for user, member in member_pairs
+                    if member.role == MemberRole.BOT and user.name.casefold() == reset_target.casefold()
+                ]
+        else:
+            mentions = []
         for mention in dict.fromkeys(mentions):
             bot = self._users.get_by_uuid(mention)
             if bot is None or bot.type != UserType.BOT or bot.host_user_id != self._me.id:
@@ -348,7 +365,12 @@ class LocalBotService(BotService):
 
     def _group_turns(self, session: Session, trigger: Message, bot: User, cfg: BotConfig,
                      permission: BotPermission) -> list[ChatTurn]:
-        prompt = t("ai.group_prompt", group=session.name or "-", bot=bot.name)
+        member_pairs = self._groups.members(session.id)
+        users_by_id = {user.id: user for user, _ in member_pairs}
+        member_map = {user.id: (user, member) for user, member in member_pairs}
+        bot_entry = member_map.get(bot.id)
+        bot_label = member_handle(bot, bot_entry[1], member_pairs, users_by_id) if bot_entry else bot.name
+        prompt = t("ai.group_prompt", group=session.name or "-", bot=bot_label)
         system = f"{cfg.system_prompt}\n\n{prompt}" if cfg.system_prompt else prompt
         turns = [ChatTurn(role="system", content=system)]
         boundary = self._sessions.group_bot_context_start(session.id, bot.id)
@@ -372,8 +394,12 @@ class LocalBotService(BotService):
                 turns.append(ChatTurn(role="assistant", content=m.content, message_id=m.id))
                 continue
             if m.sender_user_id not in names:
-                user = self._users.get(m.sender_user_id)
-                names[m.sender_user_id] = user.name if user else "?"
+                entry = member_map.get(m.sender_user_id)
+                if entry is not None:
+                    names[m.sender_user_id] = member_handle(entry[0], entry[1], member_pairs, users_by_id)
+                else:
+                    user = self._users.get(m.sender_user_id)
+                    names[m.sender_user_id] = user.name if user else "?"
             turns.append(ChatTurn(role="user", content=f"{names[m.sender_user_id]}: {m.content}", message_id=m.id))
         return turns
 
@@ -385,7 +411,7 @@ class LocalBotService(BotService):
             if current is None or current.role != MemberRole.BOT:
                 return
             permission = current.bot_permission or BotPermission()
-            if group_reset_target(trigger.content) == bot.name:
+            if group_reset_target(trigger.content) is not None:
                 if sender.id != bot.host_user_id:
                     key = "ai.group_reset_denied"
                 else:

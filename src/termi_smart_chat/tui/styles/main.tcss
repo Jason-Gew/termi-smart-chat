@@ -95,7 +95,7 @@ MainScreen Tooltip {
 .unread-badge {
     width: auto;
     color: $primary;
-    padding: 0;
+    padding: 0 0 0 1;
     text-style: bold;
 }
 
@@ -144,6 +144,11 @@ MainScreen Tooltip {
 #message-list {
     height: 1fr;
     padding: 0 1;
+}
+
+#message-tail-spacer {
+    width: 100%;
+    height: 2;
 }
 
 .date-separator {
@@ -555,3 +560,215 @@ MainScreen.-compact #btn-file, MainScreen.-compact #btn-send { min-width: 4; }
 #log-lines { height: 1fr; }
 MainScreen { layers: base overlay; }
 MainScreen.-short #log-panel { layer: overlay; dock: bottom; position: absolute; height: 100%; max-height: 100%; }
+
+/* Sidebar tabs & badges */
+#sidebar-tabs {
+    height: 1;
+    margin: 0 1;
+}
+#sidebar-tabs Button {
+    width: 1fr;
+    min-width: 4;
+    height: 1;
+    min-height: 1;
+    border: none;
+    padding: 0 1;
+    margin: 0;
+}
+#contacts-view {
+    height: 1fr;
+}
+#recent-list {
+    padding: 1 0 0 0;
+}
+#recent-list .session-entry {
+    height: auto;
+    border-bottom: solid $border-blurred;
+}
+#recent-list .session-entry.-selected {
+    border-bottom: solid $primary;
+}
+.pin-badge {
+    width: auto;
+    color: $warning;
+    padding: 0 1 0 0;
+}
+.entry-type-tag {
+    width: auto;
+    color: $accent;
+    padding: 0 1 0 0;
+    text-style: bold;
+}
+.mention-badge {
+    width: auto;
+    color: $error;
+    text-style: bold;
+    padding: 0 1 0 0;
+}
+.mute-badge {
+    width: auto;
+    color: $foreground-muted;
+    padding: 0 1 0 0;
+}
+
+/* Message hover actions, quote reply, jump highlight & code block copy */
+.message-actions {
+    display: none;
+    width: auto;
+    height: 1;
+    padding: 0 0 0 1;
+}
+.message:hover .message-actions {
+    display: block;
+}
+.msg-action {
+    width: auto;
+    min-width: 1;
+    height: 1;
+    min-height: 1;
+    border: none;
+    padding: 0 1;
+    margin: 0;
+    background: $panel;
+    color: $foreground-muted;
+}
+.msg-action:hover {
+    background: $boost;
+    color: $foreground;
+}
+.reply-quote {
+    width: auto;
+    max-width: 100%;
+    height: 1;
+    min-height: 1;
+    min-width: 1;
+    border: none;
+    padding: 0 1;
+    margin: 0 0 0 0;
+    background: $panel;
+    color: $foreground-muted;
+    text-align: left;
+}
+.reply-quote:hover {
+    background: $boost;
+    color: $foreground;
+}
+.message.-highlight-jump .message-bubble {
+    background: $boost;
+}
+.code-header {
+    height: 1;
+    background: $panel;
+    padding: 0 1;
+}
+.code-lang {
+    width: auto;
+    color: $foreground-muted;
+    text-style: bold;
+}
+.code-spacer {
+    width: 1fr;
+    height: 1;
+}
+.code-copy {
+    width: auto;
+    min-width: 1;
+    height: 1;
+    min-height: 1;
+    border: none;
+    padding: 0 1;
+    background: $surface;
+    color: $primary;
+}
+.code-copy:hover {
+    background: $boost;
+}
+
+/* Reply preview bar */
+#reply-bar {
+    height: 1;
+    padding: 0 1;
+    background: $panel;
+}
+#reply-bar-text {
+    width: 1fr;
+    color: $accent;
+    text-overflow: ellipsis;
+    text-wrap: nowrap;
+}
+#reply-cancel {
+    width: auto;
+    min-width: 3;
+    height: 1;
+    min-height: 1;
+    border: none;
+    padding: 0 1;
+    background: transparent;
+    color: $foreground-muted;
+}
+#reply-cancel:hover {
+    color: $error;
+}
+
+/* Mandatory PSK status bar & empty-state guide card */
+#psk-status-bar {
+    height: 1;
+    padding: 0 1;
+    background: $panel;
+}
+#psk-status-bar.-unset #psk-status-text {
+    color: $warning;
+    text-style: bold;
+}
+#psk-status-bar.-wait #psk-status-text {
+    color: $accent;
+}
+#psk-status-text {
+    width: 1fr;
+    text-overflow: ellipsis;
+    text-wrap: nowrap;
+}
+#btn-psk-verify {
+    width: auto;
+    min-width: 1;
+    height: 1;
+    min-height: 1;
+    border: none;
+    padding: 0 1;
+    background: $surface;
+    color: $primary;
+}
+#psk-guide-card {
+    height: auto;
+    margin: 0 1 1 1;
+    padding: 1 2;
+    background: $surface;
+    border: round $warning;
+}
+#psk-guide-title {
+    color: $warning;
+    text-style: bold;
+}
+#psk-guide-desc {
+    color: $foreground-muted;
+    margin: 0 0 1 0;
+}
+#psk-guide-actions {
+    height: auto;
+}
+#psk-guide-actions Button {
+    margin: 0 1 0 0;
+}
+
+/* File cancel button */
+.file-cancel {
+    height: 1;
+    min-height: 1;
+    min-width: 0;
+    width: auto;
+    border: none;
+    padding: 0 1;
+    margin: 0 1 0 0;
+    background: $panel;
+    color: $error;
+}

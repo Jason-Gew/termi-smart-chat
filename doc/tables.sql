@@ -61,6 +61,9 @@ CREATE TABLE session (
     announcement         TEXT,                              -- 当前群公告
     announcement_at      TEXT,                              -- 公告发布时间，UTC
     last_read_message_id INTEGER,                           -- 本机已读位置
+    pinned               INTEGER NOT NULL DEFAULT 0
+                         CHECK (pinned IN (0, 1)),          -- 是否置顶会话
+    notify_mode          TEXT    NOT NULL DEFAULT 'all',    -- all / mentions / mute
     created_at           TEXT    NOT NULL
                          DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     updated_at           TEXT    NOT NULL
@@ -88,6 +91,7 @@ CREATE TABLE session_member (
                     REFERENCES app_user(id),
     role            TEXT    NOT NULL,                       -- owner / member / bot
     status          TEXT    NOT NULL,                       -- 正式成员为 active；pending 请求保存在文件 WAL，不入本表
+    alias           TEXT,                                   -- 仅 bot 行，群内唯一别名（如 deepseek-flash~bob#1024）
     bot_permission  TEXT,                                   -- 仅 bot 行，JSON：
                                                             --   {"read_history": false, "allowed_members": ["<uuid>"]}
     created_at      TEXT    NOT NULL

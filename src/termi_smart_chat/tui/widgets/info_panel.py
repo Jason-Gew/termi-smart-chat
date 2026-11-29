@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import dataclass
 
 from textual.app import ComposeResult
@@ -7,6 +8,7 @@ from textual.widgets import Button, Label, Collapsible
 
 from termi_smart_chat.i18n import t
 from termi_smart_chat.model.file_transfer import FileTransfer, TransferStatus
+from termi_smart_chat.model.sessions import NotifyMode
 from termi_smart_chat.model.user_meta import Presence, PresenceState
 from termi_smart_chat.tui.format import format_local, format_size, relative_ago
 from termi_smart_chat.tui.widgets.session_list import PresenceDot
@@ -71,21 +73,57 @@ def _topics(topics: list[tuple[str, str]]) -> list[Widget]:
     return widgets
 
 
+def _session_pref_buttons(pinned: bool, notify_mode: NotifyMode) -> list[Widget]:
+    pin_label = t("list.unpin_session") if pinned else t("list.pin_session")
+    mode_key = {
+        NotifyMode.ALL: "list.notify_all",
+        NotifyMode.MENTIONS: "list.notify_mentions",
+        NotifyMode.MUTE: "list.notify_mute",
+    }.get(notify_mode, "list.notify_all")
+    return [
+        _button(pin_label, "btn-toggle-pin"),
+        _button(f"{t('list.notify_settings')}：{t(mode_key)}", "btn-notify-mode"),
+    ]
+
+
 class InfoPanel(VerticalScroll):
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._render_lock = asyncio.Lock()
 
     def compose(self) -> ComposeResult:
         yield _title(t("menu.info"))
 
     async def _show(self, widgets: list[Widget]) -> None:
-        await self.remove_children()
-        await self.mount_all(widgets)
+        async with self._render_lock:
+            if not self.is_attached:
+                return
+            await self.remove_children()
+            await self.mount_all(widgets)
 
     async def show_empty(self) -> None:
         await self._show([_title(t("menu.info"))])
 
     async def show_direct(self, name: str, broker: str | None, presence: Presence, fingerprint: str | None,
                           psk_code: str | None, confirmed: bool, topics: list[tuple[str, str]],
-                          files: list[FileTransfer], original_name: str = "") -> None:
+                          files: list[FileTransfer], original_name: str = "", *,
+                          active: bool = True, pinned: bool = False,
+                          notify_mode: NotifyMode = NotifyMode.ALL) -> None:
+        if not active:
+            widgets: list[Widget] = [
+                _title(t("info.contact_info")),
+                Label(name, classes="info-name", markup=False),
+                _line(t("upgrade.original", name=original_name or name)),
+                _line(t("chat.contact_deleted_readonly"), "-unverified"),
+                _line(t("info.broker", name=broker or "-")),
+                _button(t("info.readd_contact"), "btn-readd-contact"),
+                _button(t("info.delete_direct_session"), "btn-delete-direct-session", "-danger"),
+            ]
+            if files:
+                widgets.extend(_files(files))
+            await self._show(widgets)
+            return
         if presence.last_seen_at is not None:
             seen = t("info.last_seen", ago=relative_ago(presence.last_seen_at),
                      local=format_local(presence.last_seen_at))
@@ -97,38 +135,48 @@ class InfoPanel(VerticalScroll):
                        Label(t(f"presence.{presence.state}"), classes="info-role"), classes="member-row"),
             _line(t("upgrade.original", name=original_name)),
             _button(t("upgrade.remark"), "btn-remark"),
+            *_session_pref_buttons(pinned, notify_mode),
             _line(t("info.broker", name=broker or "-")),
             _line(seen, "-muted"),
             _title(t("info.encryption")),
             _line(t("info.algorithm")),
             *_psk(0, psk_code, confirmed),
             _button(t("info.psk_settings"), "btn-psk"),
-            Collapsible(*_topics(topics), _line(t("info.fingerprint")),
-                        _line(fingerprint or "-", "fingerprint"),
-                        title=t("upgrade.technical"), collapsed=True),
         ]
+        if psk_code:
+            widgets.append(_button(t("chat.psk_verify_card"), "btn-psk-verify"))
+        widgets.append(Collapsible(*_topics(topics), _line(t("info.fingerprint")),
+                                   _line(fingerprint or "-", "fingerprint"),
+                                   title=t("upgrade.technical"), collapsed=True))
+        widgets.append(_button(t("info.delete_contact"), "btn-delete-contact", "-danger"))
         widgets.extend(_files(files))
         await self._show(widgets)
 
     async def show_group(self, name: str, description: str | None, owner: str, broker: str | None,
                          key_version: int, psk_code: str | None, confirmed: bool, topics: list[tuple[str, str]],
                          members: list[MemberRow], is_owner: bool, active: bool, my_fingerprint: str | None,
-                         files: list[FileTransfer], can_add_bot: bool, original_name: str = "") -> None:
+                         files: list[FileTransfer], can_add_bot: bool, original_name: str = "", *,
+                         local_ai_group: bool = False, pinned: bool = False,
+                         notify_mode: NotifyMode = NotifyMode.ALL) -> None:
         widgets: list[Widget] = [
             _title(t("info.group_info")),
             Label(name, classes="info-name", markup=False),
             _line(t("upgrade.original", name=original_name or name)),
             _button(t("upgrade.remark"), "btn-remark"),
+            *_session_pref_buttons(pinned, notify_mode),
         ]
         if description:
             widgets.append(_line(description, "-muted"))
-        widgets += [
-            _line(t("info.owner", name=owner)),
-            _line(t("info.broker", name=broker or "-")),
-            *_psk(key_version, psk_code, confirmed),
-            *_topics(topics),
-            _title(t("info.members", count=len(members))),
-        ]
+        widgets.append(_line(t("info.owner", name=owner)))
+        if local_ai_group:
+            widgets.append(_line(t("chat.local_ai_group_badge"), "-streaming"))
+        else:
+            widgets += [
+                _line(t("info.broker", name=broker or "-")),
+                *_psk(key_version, psk_code, confirmed),
+                *_topics(topics),
+            ]
+        widgets.append(_title(t("info.members", count=len(members))))
         for m in members:
             parts: list[Widget] = [PresenceDot(m.presence), Label(m.name, classes="info-name", markup=False),
                                    Label(m.role, classes="info-role")]
@@ -141,29 +189,37 @@ class InfoPanel(VerticalScroll):
                 widgets.append(_line(m.detail, "-muted", "member-detail"))
         if active:
             if is_owner:
-                widgets += [_button(t("info.invite_member"), "btn-invite-member"),
-                            _button(t("info.group_invite"), "btn-group-invite"),
-                            _button(t("info.announcement"), "btn-announcement")]
+                if local_ai_group:
+                    widgets += [_button(t("chat.upgrade_group_broker"), "btn-upgrade-broker"),
+                                _button(t("info.invite_member"), "btn-invite-member"),
+                                _button(t("info.announcement"), "btn-announcement")]
+                else:
+                    widgets += [_button(t("info.invite_member"), "btn-invite-member"),
+                                _button(t("info.group_invite"), "btn-group-invite"),
+                                _button(t("info.announcement"), "btn-announcement")]
             if can_add_bot:
                 widgets.append(_button(t("info.add_bot"), "btn-add-bot"))
-        widgets += [
-            _title(t("info.encryption")),
-            _line(t("info.algorithm")),
-            _line(t("info.fingerprint")),
-            _line(my_fingerprint or "-", "fingerprint"),
-        ]
-        if active:
-            widgets.append(_button(t("info.psk_settings"), "btn-psk"))
-        widgets.extend(_files(files))
+        if not local_ai_group:
+            widgets += [
+                _title(t("info.encryption")),
+                _line(t("info.algorithm")),
+                _line(t("info.fingerprint")),
+                _line(my_fingerprint or "-", "fingerprint"),
+            ]
+            if active:
+                widgets.append(_button(t("info.psk_settings"), "btn-psk"))
+            if psk_code:
+                widgets.append(_button(t("chat.psk_verify_card"), "btn-psk-verify"))
         if active:
             widgets.append(_button(t("info.dissolve") if is_owner else t("info.leave"), "btn-leave", "-danger"))
         await self._show(widgets)
 
     async def show_ai(self, bot_name: str, model: str, host: str, context: int, generating: bool,
-                      *, reasoning: str) -> None:
+                      *, reasoning: str, pinned: bool = False, notify_mode: NotifyMode = NotifyMode.ALL) -> None:
         await self._show([
             _title(t("info.bot_info")),
             Label(bot_name, classes="info-name", markup=False),
+            *_session_pref_buttons(pinned, notify_mode),
             _line(t("info.model", model=model)),
             _line(t("info.host", host=host)),
             _line(t("info.context", count=context)),

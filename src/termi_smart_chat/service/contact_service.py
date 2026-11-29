@@ -7,18 +7,22 @@ from loguru import logger
 from pydantic import ValidationError
 
 from termi_smart_chat.config.app_config import AppConfig
-from termi_smart_chat.model.events import ContactsChanged, Notice
-from termi_smart_chat.model.exception import DomainError, InviteError
+from termi_smart_chat.model.events import ContactsChanged, Notice, SessionChanged
+from termi_smart_chat.model.exception import BrokerUnavailable, DomainError, InviteError
 from termi_smart_chat.model.journal import JournalState, JournalStateType, PendingRequest, PendingType
-from termi_smart_chat.model.message import ContactPayload, EnvelopeType, canonical_json
+from termi_smart_chat.model.message import ContactPayload, EmptyPayload, EnvelopeType, IncomingMessage, canonical_json
+from termi_smart_chat.model.sessions import SessionStatus, SessionType
 from termi_smart_chat.model.user_meta import Invite, InviteType, User, UserType
-from termi_smart_chat.repository.base import UserRepository
-from termi_smart_chat.service.base import ChatService, ContactService, CryptoService, EnvelopeHandler, EventSink, \
-    InboundContext, Messenger, PresenceService
+from termi_smart_chat.repository.base import SessionRepository, UserRepository
+from termi_smart_chat.service.base import (
+    BrokerManager, ChatService, ContactService, CryptoService, EnvelopeHandler, EventSink, FileService,
+    InboundContext, KeyStore, Messenger, PresenceService,
+)
 from termi_smart_chat.util.id_generator import Snowflake
+from termi_smart_chat.util.logging import sanitize
 from termi_smart_chat.util.qr import read_qr_image
 from termi_smart_chat.util.time import format_utc, parse_utc, utc_now
-from termi_smart_chat.util.topics import inbox_topic
+from termi_smart_chat.util.topics import direct_session_uuid, inbox_topic
 
 INVITE_PREFIX = "tsc://invite/"
 PENDING_TTL = timedelta(days=7)
@@ -231,16 +235,21 @@ def upsert_user_from_invite(users: UserRepository, ids: Snowflake, crypto: Crypt
 
 class MqttContactService(ContactService, EnvelopeHandler):
 
-    def __init__(self, me: User, config: AppConfig, users: UserRepository, crypto: CryptoService,
-                 messenger: Messenger, chat: ChatService, presence: PresenceService, sink: EventSink,
+    def __init__(self, me: User, config: AppConfig, users: UserRepository, sessions: SessionRepository,
+                 keystore: KeyStore, crypto: CryptoService, broker: BrokerManager, messenger: Messenger,
+                 chat: ChatService, presence: PresenceService, files: FileService, sink: EventSink,
                  ids: Snowflake) -> None:
         self._me = me
         self._config = config
         self._users = users
+        self._sessions = sessions
+        self._keystore = keystore
         self._crypto = crypto
+        self._broker = broker
         self._messenger = messenger
         self._chat = chat
         self._presence = presence
+        self._files = files
         self._sink = sink
         self._ids = ids
 
@@ -306,12 +315,27 @@ class MqttContactService(ContactService, EnvelopeHandler):
 
     # ---------------------------------------------------------------- contact flow
 
+    async def _clear_peer_control_best_effort(self, peer: User) -> None:
+        try:
+            await self._messenger.clear_contact_control(peer)
+        except (DomainError, OSError, ValueError) as e:
+            logger.debug("clear peer contact control failed: {}", sanitize(e))
+
+    async def _clear_inbound_retain(self, incoming: IncomingMessage) -> None:
+        if not self._broker.is_connected(incoming.broker):
+            return
+        try:
+            await self._broker.publish(incoming.broker, incoming.topic, b"", qos=1, retain=True)
+        except (DomainError, OSError, ValueError) as e:
+            logger.debug("clear inbound contact retain failed: {}", sanitize(e))
+
     async def request_contact(self, invite: Invite) -> User:
         if invite.type != InviteType.CONTACT:
             raise InviteError("error.invite_invalid")
         broker = self._broker_of(invite)
         user = upsert_user_from_invite(self._users, self._ids, self._crypto, invite, broker, UserType.CONTACT)
-        self._chat.get_or_create_direct(user)
+        await self._clear_peer_control_best_effort(user)
+        self._chat.activate_direct(user)
         await self._presence.watch(user)
         await self._messenger.send_direct(user, EnvelopeType.CONTACT_REQUEST,
                                           ContactPayload(invite=self.my_invite(broker)), with_sender_keys=True)
@@ -319,8 +343,61 @@ class MqttContactService(ContactService, EnvelopeHandler):
         logger.info("contact request sent")
         return user
 
+    async def readd_contact(self, user_id: int) -> User:
+        user = self._users.get(user_id)
+        if user is None or user.type != UserType.PEER or not user.broker or not user.inbox_topic:
+            raise DomainError("error.contact_not_found")
+        if not user.x25519_public or not user.ed25519_public:
+            raise DomainError("error.peer_unreachable", name=user.display_name)
+        cfg = self._config.broker(user.broker)
+        if cfg is None or not cfg.enabled:
+            raise DomainError("error.session_readonly", broker=user.broker)
+        if not self._broker.is_connected(cfg.name):
+            raise BrokerUnavailable(cfg.name)
+        await self._messenger.clear_contact_control(user)
+        user.type = UserType.CONTACT
+        self._users.save(user)
+        self._chat.activate_direct(user)
+        await self._presence.watch(user)
+        await self._messenger.send_direct(user, EnvelopeType.CONTACT_REQUEST,
+                                          ContactPayload(invite=self.my_invite(cfg.name)), with_sender_keys=True)
+        self._sink.emit(ContactsChanged())
+        logger.info("contact re-add request sent")
+        return user
+
+    async def delete_contact(self, user_id: int) -> None:
+        user = self._users.get(user_id)
+        if user is None or user.type != UserType.CONTACT:
+            raise DomainError("error.contact_not_found")
+        if not user.broker or not self._broker.is_connected(user.broker):
+            raise DomainError("error.delete_contact_offline")
+        # 必须先确保 retain 删除通知送达 Broker（收到 PUBACK）后再执行本机清理。
+        await self._messenger.send_direct(user, EnvelopeType.CONTACT_DELETE, EmptyPayload())
+        display_name = user.display_name
+        session_uuid = direct_session_uuid(self._me.uuid, user.uuid)
+        session = self._sessions.get_by_uuid(session_uuid)
+        if session is not None and session.type == SessionType.DIRECT:
+            await self._files.cancel_session_transfers(session.id)
+            self._sessions.delete(session.id)
+        self._keystore.set_psk(session_uuid, None)
+        user.type = UserType.PEER
+        user.remark = None
+        user.verified = False
+        self._users.save(user)
+        await self._presence.unwatch(user)
+        self._sink.emit(ContactsChanged())
+        self._sink.emit(Notice(key="notice.contact_deleted", params={"name": display_name}))
+        logger.info("contact deleted and retain notice published")
+
+    def delete_local_direct_session(self, session_id: int) -> None:
+        session = self._sessions.get(session_id)
+        if session is None or session.type != SessionType.DIRECT or session.status == SessionStatus.ACTIVE:
+            raise DomainError("error.session_not_found")
+        self._sessions.delete(session.id)
+        self._sink.emit(ContactsChanged())
+
     def handled_types(self) -> frozenset[EnvelopeType]:
-        return frozenset({EnvelopeType.CONTACT_REQUEST, EnvelopeType.CONTACT_ACCEPT})
+        return frozenset({EnvelopeType.CONTACT_REQUEST, EnvelopeType.CONTACT_ACCEPT, EnvelopeType.CONTACT_DELETE})
 
     def _check_peer_invite(self, ctx: InboundContext) -> Invite:
         invite: Invite = ctx.payload.invite  # type: ignore[attr-defined]
@@ -342,9 +419,35 @@ class MqttContactService(ContactService, EnvelopeHandler):
         return invite
 
     async def handle(self, ctx: InboundContext) -> JournalState:
+        if ctx.envelope.type == EnvelopeType.CONTACT_DELETE:
+            return await self._on_delete(ctx)
         if ctx.envelope.type == EnvelopeType.CONTACT_ACCEPT:
             return await self._on_accept(ctx)
         return await self._on_request(ctx)
+
+    async def _on_delete(self, ctx: InboundContext) -> JournalState:
+        await self._clear_inbound_retain(ctx.incoming)
+        sender = ctx.sender
+        if sender is None or sender.type != UserType.CONTACT:
+            return JournalState(type=JournalStateType.COMPLETED, reason="already_removed")
+        display_name = sender.display_name
+        sender.type = UserType.PEER
+        sender.verified = False
+        self._users.save(sender)
+        self._keystore.set_psk(ctx.envelope.session_uuid, None)
+        session = self._sessions.get_by_uuid(ctx.envelope.session_uuid)
+        if session is not None and session.type == SessionType.DIRECT:
+            await self._files.cancel_session_transfers(session.id)
+            session.status = SessionStatus.LEFT
+            session.psk_enabled = False
+            self._sessions.save(session)
+            self._chat.add_system_message(session.id, "system.contact_deleted_by_peer", name=display_name)
+            self._sink.emit(SessionChanged(session_id=session.id))
+        await self._presence.unwatch(sender)
+        self._sink.emit(ContactsChanged())
+        self._sink.emit(Notice(level="warning", key="notice.contact_deleted_by_peer", params={"name": display_name}))
+        logger.info("peer deleted contact; local direct session marked read-only")
+        return JournalState(type=JournalStateType.COMPLETED)
 
     async def _on_request(self, ctx: InboundContext) -> JournalState:
         invite = self._check_peer_invite(ctx)
@@ -355,6 +458,14 @@ class MqttContactService(ContactService, EnvelopeHandler):
                 return JournalState(type=JournalStateType.COMPLETED)
             return JournalState(type=JournalStateType.REJECTED, reason="user_rejected")
         if ctx.sender is not None and ctx.sender.type == UserType.CONTACT:
+            # 对方删后未待己方消费即重加时，己方可能仍保留旧 PSK，需重置以便重新协商。
+            session = self._sessions.get_by_uuid(ctx.envelope.session_uuid)
+            if session is not None and (session.psk_enabled or self._keystore.get_psk(session.uuid) is not None):
+                self._keystore.set_psk(session.uuid, None)
+                session.psk_enabled = False
+                self._sessions.save(session)
+                self._chat.add_system_message(session.id, "system.psk_reset_on_readd")
+                self._sink.emit(SessionChanged(session_id=session.id))
             await self._do_accept(invite)
             return JournalState(type=JournalStateType.COMPLETED, reason="auto_accept")
         expires = ctx.first_received_at + PENDING_TTL
@@ -371,7 +482,8 @@ class MqttContactService(ContactService, EnvelopeHandler):
     async def _do_accept(self, invite: Invite) -> User:
         broker = self._broker_of(invite)
         user = upsert_user_from_invite(self._users, self._ids, self._crypto, invite, broker, UserType.CONTACT)
-        self._chat.get_or_create_direct(user)
+        await self._clear_peer_control_best_effort(user)
+        self._chat.activate_direct(user)
         await self._presence.watch(user)
         await self._messenger.send_direct(user, EnvelopeType.CONTACT_ACCEPT,
                                           ContactPayload(invite=self.my_invite(broker)))
@@ -385,7 +497,7 @@ class MqttContactService(ContactService, EnvelopeHandler):
         invite = self._check_peer_invite(ctx)
         upsert_user_from_invite(self._users, self._ids, self._crypto, invite, self._broker_of(invite),
                                 UserType.CONTACT)
-        self._chat.get_or_create_direct(sender)
+        self._chat.activate_direct(sender)
         self._sink.emit(ContactsChanged())
         self._sink.emit(Notice(key="notice.contact_accepted", params={"name": sender.display_name}))
         return JournalState(type=JournalStateType.COMPLETED)

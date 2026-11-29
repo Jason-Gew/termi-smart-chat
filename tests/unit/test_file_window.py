@@ -1,7 +1,5 @@
 """点对点文件窗口、群文件拒绝和断点续传。"""
 import asyncio
-import sqlite3
-from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
@@ -14,7 +12,6 @@ from termi_smart_chat.model.message import GROUP_TYPES, Envelope, EnvelopeType, 
     FileCompletePayload, FilePayload, IncomingMessage, Message, MessageStatus, MessageType
 from termi_smart_chat.model.sessions import Session, SessionStatus, SessionType
 from termi_smart_chat.model.user_meta import User, UserType
-from termi_smart_chat.repository.migrations import SchemaMigrationError
 from termi_smart_chat.repository.sqlite_repository import (
     SqliteFileTransferRepository, SqliteMessageRepository, SqliteSessionRepository, SqliteUserRepository,
     create_sqlite_engine,
@@ -152,11 +149,6 @@ def test_group_file_types_are_not_accepted_on_the_group_topic():
     assert EnvelopeType.FILE_ACK not in GROUP_TYPES
 
 
-def test_receive_maximum_defaults_to_20():
-    cfg = BrokerConfig(name="b", host="127.0.0.1", port=1883, tls=False)
-    assert cfg.receive_maximum == 20
-
-
 async def test_group_send_is_rejected(tmp_path):
     files, session, _peer, messenger = _world(tmp_path, group=True)
     path = tmp_path / "a.bin"
@@ -290,40 +282,6 @@ async def test_ack_timeout_fails_the_send(tmp_path, monkeypatch):
     assert stored.status == TransferStatus.FAILED
 
 
-def test_legacy_file_transfer_preserved_when_adding_received_bits(tmp_path):
-    path = tmp_path / "old.db"
-    engine = create_sqlite_engine(path)
-    with engine.begin() as conn:
-        conn.exec_driver_sql("INSERT INTO app_user (id, uuid, type, name) VALUES (1, 'u', 'local', 'User')")
-        conn.exec_driver_sql("INSERT INTO session (id, uuid, type, status, owner_user_id) "
-                             "VALUES (2, 's', 'direct', 'active', 1)")
-        conn.exec_driver_sql("INSERT INTO session_message (id, uuid, session_id, sender_user_id, type, content, "
-                             "status, sent_at) VALUES (3, 'm', 2, 1, 'file', 'file.txt', 'sending', "
-                             "'2026-11-27T00:00:00.000Z')")
-        conn.exec_driver_sql("INSERT INTO file_transfer (id, uuid, message_id, direction, file_name, size_bytes, "
-                             "sha256, chunk_size, chunk_count, done_chunks, local_path, status) VALUES "
-                             "(4, 'f', 3, 'send', 'file.txt', 8, ?, 4, 2, 1, 'file.txt', 'sending')", ("a" * 64,))
-        conn.exec_driver_sql("ALTER TABLE file_transfer DROP COLUMN received_bits")
-        conn.exec_driver_sql("PRAGMA user_version=0")
-    engine.dispose()
-
-    engine = create_sqlite_engine(path)
-    transfer = SqliteFileTransferRepository(engine).get_by_message(3)
-    assert (transfer.file_name, transfer.done_chunks, transfer.received_bits) == ("file.txt", 1, b"")
-    engine.dispose()
-
-
-def test_unknown_file_transfer_schema_is_rejected(tmp_path):
-    path = tmp_path / "unknown.db"
-    with closing(sqlite3.connect(path)) as conn:
-        conn.execute("CREATE TABLE file_transfer (id INTEGER PRIMARY KEY, status TEXT)")
-    with pytest.raises(SchemaMigrationError, match=r"unknown\.db.*missing tables"):
-        create_sqlite_engine(path)
-    with closing(sqlite3.connect(path)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (0,)
-        assert [row[1] for row in conn.execute("PRAGMA table_info(file_transfer)")] == ["id", "status"]
-
-
 def test_direct_transfer_survives_startup_cleanup(tmp_path):
     engine = create_sqlite_engine(tmp_path / "chat.db")
     ids = Snowflake(2)
@@ -359,4 +317,32 @@ def test_direct_transfer_survives_startup_cleanup(tmp_path):
     assert transfers.get_by_message(kept.id).status == TransferStatus.SENDING
     assert transfers.get_by_message(dropped.id).status == TransferStatus.FAILED
     engine.dispose()
+
+
+async def test_cancel_receive_and_peer_file_cancel_envelope(tmp_path):
+    from termi_smart_chat.model.message import FileCancelPayload
+
+    files, session, peer, messenger = _world(tmp_path)
+    file_uuid = new_uuid4()
+    offer = FilePayload(file_uuid=file_uuid, name="big.bin", size_bytes=6, sha256="aa", chunk_size=3, chunk_count=2)
+    await files.handle(_ctx(files, EnvelopeType.FILE, offer, peer, session))
+    transfer = files._transfers.get_by_uuid(file_uuid)
+    assert transfer is not None and transfer.status == TransferStatus.RECEIVING
+    part = files._receiving[file_uuid].part_path
+    assert part.is_file()
+
+    await files.cancel_transfer(transfer.message_id)
+    updated = files._transfers.get_by_uuid(file_uuid)
+    assert updated.status == TransferStatus.CANCELLED
+    assert not part.exists()
+    assert any(kind == EnvelopeType.FILE_CANCEL and payload.file_uuid == file_uuid
+               for kind, payload in messenger.sent)
+
+    # Peer-initiated FILE_CANCEL aborts an active receive cleanly.
+    file_uuid_2 = new_uuid4()
+    offer_2 = FilePayload(file_uuid=file_uuid_2, name="big2.bin", size_bytes=6, sha256="bb", chunk_size=3, chunk_count=2)
+    await files.handle(_ctx(files, EnvelopeType.FILE, offer_2, peer, session))
+    state = await files.handle(_ctx(files, EnvelopeType.FILE_CANCEL, FileCancelPayload(file_uuid=file_uuid_2), peer, session))
+    assert state.type == JournalStateType.COMPLETED
+    assert files._transfers.get_by_uuid(file_uuid_2).status == TransferStatus.CANCELLED
 

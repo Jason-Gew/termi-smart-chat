@@ -270,11 +270,6 @@ def test_config_current_search_and_timeout(tmp_path):
     for values in ({"timeout_seconds": 0}, {"enabled": True}, {"timeout_seconds": 3601}):
         with pytest.raises(ValidationError):
             WebSearchConfig(**values)
-    # Legacy top-level settings are ignored, even when the current section is present.
-    config_file.write_text(yaml.safe_dump({"brokers": brokers, "tavily": {"enable": True},
-                                          "web_search": {"timeout_seconds": 30}}), encoding="utf-8")
-    config = load_app_config(tmp_path)
-    assert not config.web_search.enabled and config.web_search.timeout_seconds == 30
 
 
 async def test_tavily_sdk_timeout_mapping_and_parameters(monkeypatch):

@@ -20,11 +20,17 @@ login:
 header:
   mqtt: "MQTT {connected}/{enabled}"
   connected: 已连接
+  pure_ai_mode: 纯 AI 模式
   e2ee: E2EE
   e2ee_verified: E2EE 已验证
   e2ee_unverified: E2EE 未验证
+  e2ee_psk_unset: "🔒 未设 PSK"
+  e2ee_psk_wait: "⏳ 等待握手 · {code}"
+  e2ee_psk_ok: "🔒 E2EE · PSK 已确认 ({code})"
   e2ee_group: "E2EE 群密钥 v{version}"
+  e2ee_group_ok: "🔒 群 v{version} · PSK 已确认 ({code})"
   local_ai: 本地 AI
+  local_ai_group: "本地纯 AI 群（免 Broker）"
   no_session: 未选择会话
   requests: "待处理 ({count})"
   lang: "[EN | ZH]"
@@ -41,13 +47,28 @@ menu:
   quit: 退出
   change_password: 修改密码
   user_menu: 账号
+  settings_menu: "设置与账号 · {user}"
+  config_settings: 配置设置
+  notification_settings: 终端提醒设置
 
 list:
+  tab_messages: 消息
+  tab_contacts: 通讯录
   contacts: "联系人 [{count}]"
   groups: "群聊 [{count}]"
   bots: "AI Bots [{count}]"
   search_contacts: 搜索联系人…
   search_groups: 搜索群聊…
+  pin_tag: "置顶"
+  mention_tag: "[@]"
+  mute_tag: "[静音]"
+  mentions_only_tag: "[仅@]"
+  pin_session: 置顶会话
+  unpin_session: 取消置顶
+  notify_settings: 消息提醒设置
+  notify_all: 全部提醒
+  notify_mentions: 仅 @我 提醒
+  notify_mute: 完全静音
 
 chat:
   group_counts: "{humans} 人，{bots} AI Bot"
@@ -62,14 +83,42 @@ chat:
   empty: 选择联系人、群聊或 Bot 开始聊天。
   open: 打开
   resend: 重新发送
+  cancel_transfer: 取消
+  cancelled: 已取消
   failed: 发送失败
   sending: 发送中…
   streaming: 生成中…
   incomplete: 未完成
   load_more: 加载更早的消息
-  mention_hint: "Tab 补全：{names}"
+  mention_hint: "↑↓/Tab 补全：{names}"
   bot_via: "{bot} · {host}"
   notice: 公告
+  action_copy: 复制
+  action_reply: 回复
+  action_delete: 删除
+  message_menu_title: 消息操作
+  delete_local_confirm: 仅删除本机记录中的这条消息（不影响对方）？此操作无法撤销。
+  replying_to: "回复 {name}：{preview}"
+  reply_deleted: 原消息已删除
+  reply_quote: "↩ {name}：{preview}"
+  open_link_confirm: "即将使用系统浏览器打开外部链接，请核对地址安全：\n\n{url}"
+  psk_guide_title: "🔒 端到端会话密钥（PSK）尚未设置"
+  psk_guide_desc: "本会话要求双方配置相同的 32 字节 PSK 后才能发送消息（严禁放入二维码或通过同一 Broker 传输）。"
+  psk_quick_gen: 随机生成并复制密钥
+  psk_quick_set: 粘贴 / 输入对方密钥
+  psk_status_unset: "🔒 未设置 PSK（发送已锁定）"
+  psk_status_wait: "⏳ 已设 PSK · 校验码：{code} · 等待对方确认握手"
+  psk_verify_card: 核对校验码
+  psk_verify_title: "PSK 校验码核对卡"
+  psk_verify_body: "当前会话 PSK 校验码：\n\n    {code}\n\n请通过电话、当面或其他可信渠道与对方口头核对上述 8 位校验码。\n校验码一致即证明双方密钥完全相同（校验码无法反推密钥）。"
+  local_ai_group_badge: 本地纯 AI 群（免 PSK）
+  upgrade_group_broker: 绑定 Broker 升级为加密群
+  confirm_send_dropped: "确认发送以下文件？\n{files}"
+  confirm_send_clipboard: "确认发送剪贴板图片 {name}（{size}）？"
+  paste_clipboard_image: 粘贴剪贴板图片
+  parent_dir: "↑ 上级目录"
+  choose_file_hint: "点击下方文件选择，或直接输入/拖入本地文件路径："
+  contact_deleted_readonly: 对方已将你从联系人中删除，当前会话只读
 
 info:
   reasoning: "推理强度：{effort}"
@@ -110,6 +159,9 @@ info:
   announcement: 编辑公告
   leave: 退出群聊
   dissolve: 解散群聊
+  delete_contact: 删除联系人
+  readd_contact: 重新添加联系人
+  delete_direct_session: 删除本地会话
   add_bot: 添加 Bot
   remove_member: 移除
   bot_permission: 权限
@@ -118,6 +170,7 @@ info:
   role_member: 成员
   role_bot: Bot
   via: "由 {host} 托管"
+  bot_original: "原名：{name}"
   history_on: 可读历史
   model: "模型：{model}"
   host: "主机：{host}"
@@ -168,8 +221,12 @@ dialog:
   pending_contact: "{name} 请求添加你为联系人\n指纹：{fingerprint}"
   pending_group: "{name} 申请加入 {group}\n指纹：{fingerprint}"
   pending_bot: "{name} 申请把 Bot {bot} 加入 {group}"
+  pending_bot_alias: "{name} 申请把 Bot {bot} 加入 {group}\n建议别名：{alias}"
   no_pending: 没有待处理的请求。
   bot_permission_title: "Bot 权限：{bot}"
+  bot_alias_title: "引入 Bot：{bot}"
+  bot_alias_label: 群内别名（用于 @ 提及）
+  bot_alias_hint: "默认带所属用户名后缀（群内同名用户自动附加 #uid后4位）；允许 ~ 和 #，不能含空格、@ 或 /。"
   read_history: 允许读取群历史
   allowed_members: 允许 @ 该 Bot 的成员
   psk_title: 密钥设置
@@ -200,6 +257,9 @@ dialog:
   leave_confirm: "退出群聊 {name}？"
   dissolve_confirm: "解散 {name} 后所有成员的会话都变为只读，继续吗？"
   remove_confirm: "把 {name} 移出群聊？"
+  delete_contact_confirm: "确认删除联系人 {name}？将向对方发送删除通知，并清空本机与对方的单聊记录（此操作不可撤销）。"
+  readd_contact_confirm: "确认重新向 {name} 发送联系人请求？对方同意后需重新设置 PSK 才能加密通信。"
+  delete_direct_session_confirm: "确认删除本机与 {name} 的只读单聊会话及全部历史记录？"
   password_title: 修改密码
   old_password: 当前密码
   new_password: 新密码
@@ -209,6 +269,8 @@ notice:
   waiting_expired: 有一条等待群密钥的消息已过期。
   request_expired: 有一个待处理请求已过期。
   contact_accepted: "{name} 已接受你的联系人请求。"
+  contact_deleted: "已删除联系人 {name}。"
+  contact_deleted_by_peer: "{name} 已将你从联系人中删除。"
   join_requested: "已发送入群申请：{name}。"
   bot_requested: "已申请添加 {name}，等待群主批准。"
   contact_requested: "已向 {name} 发送联系人请求。"
@@ -220,6 +282,8 @@ notice:
 
 system:
   group_created: "已创建群 {name}。"
+  local_ai_group_created: "已创建本地纯 AI 群 {name}（无需 Broker / PSK，引入真实用户前需先绑定 Broker）。"
+  group_bound_broker: "已绑定至 Broker {broker}，升级为端到端加密群聊。请配置并核对 PSK 后继续通信。"
   member_joined: "{name} 加入了群聊。"
   member_removed: "{name} 已被移出群聊。"
   group_dissolved: 群聊已解散。
@@ -239,6 +303,9 @@ system:
   psk_pong_sent: 收到对方 Ping，密钥一致，已回复 Pong。
   psk_pong_failed: 收到对方 Ping，密钥一致，但 Pong 没能发出。
   psk_pong: 收到对方 Pong，密钥已确认。
+  contact_deleted_by_peer: "{name} 已将你从联系人中删除，无法继续发送消息。"
+  contact_readded: "已重新发起与 {name} 的联系人连接，请重新配置并核对 PSK。"
+  psk_reset_on_readd: 对方重新发起了联系人请求，旧密钥已重置，请重新配置 PSK。
 
 error:
   broker_unavailable: "Broker {broker} 未连接。"
@@ -269,6 +336,8 @@ error:
   empty_message: 消息为空。
   text_too_long: 消息太长。
   bot_not_found: 找不到 Bot。
+  bot_alias_invalid: "Bot 别名无效：不能含空白、@、/ 或不可见字符，且不超过 {max} 个字符。"
+  bot_alias_conflict: "群内已存在同名成员或 Bot 别名：{alias}。"
   cannot_resend: 这条消息无法重新发送。
   psk_not_supported: 该会话不支持 PSK。
   psk_required: 请先设置密钥。
@@ -281,6 +350,7 @@ error:
   invite_broker_unknown: "请先在 config.yaml 中添加 Broker {endpoint}。"
   request_not_found: 请求不存在。
   contact_not_found: 联系人不存在。
+  delete_contact_offline: 当前未连接 Broker，无法向对方发送删除通知，请联网后再删除联系人。
   not_owner: 只有群主可以执行此操作。
   send_key_failed: "无法向 {name} 发送群密钥。"
   group_full: "群成员最多 {max} 人。"
@@ -293,6 +363,14 @@ error:
   file_not_ready: 文件尚未就绪。
   group_file_unsupported: 群聊暂不支持发送文件，请改用点对点发送。
   file_ack_timeout: 对方没有确认接收，文件发送已停止。
+  file_cancelled: 文件传输已取消。
+  cannot_cancel_transfer: 当前文件传输无法取消。
+  clipboard_no_image: 剪贴板中没有可用的图片或本地文件。
+  link_unsupported: 仅支持打开 http 或 https 外部链接。
+  message_not_found: 消息不存在。
+  group_requires_broker: 本地纯 AI 群聊尚未绑定 Broker，无法邀请真实用户。
+  group_already_bound: 该群聊已绑定 Broker。
+  broker_required_for_human: 引入真实联系人或生成邀请需要先配置并启用 MQTT Broker。
   ai_failed: "AI 请求失败：{reason}"
   ai_busy: Bot 正在生成中。
   unexpected: "意外错误：{error}"
@@ -354,3 +432,82 @@ upgrade:
   clear: "清空"
   log_status: "运行日志 · 已淘汰 {dropped} 条 · F7 收起"
   open_failed: "保存或打开失败；已保存路径（如有）：{path}"
+
+setup:
+  title: "首次启动配置向导"
+  subtitle: "选择使用模式并填写基础信息，保存至 config/config.yaml 后即可进入登录。"
+  step_mode_title: "选择使用模式"
+  step_mode_subtitle: "请选择首次启动的配置模式，后续可随时在应用内「配置设置」或 config.yaml 中调整。"
+  mode_pure_ai: "纯 AI 模式（无需 Broker）"
+  mode_pure_ai_desc: "仅配置 1 个 AI Bot 即可开始本地 AI 对话与纯 AI 群聊，无需搭建 MQTT Broker。"
+  mode_full: "AI + MQTT 加密聊天"
+  mode_full_desc: "先配置 MQTT Broker 开启端到端加密私聊/群聊；AI Bot 可选填，也可稍后在应用内添加。"
+  form_pure_ai_subtitle: "填写至少一个 AI Bot 配置，保存至 config/config.yaml 后即可进入登录。"
+  form_full_subtitle: "填写 MQTT Broker 连接参数，保存至 config/config.yaml 后即可进入登录；AI Bot 可稍后填写。"
+  manual_edit_hint: "如需一次性配置多个 Broker、联网搜索或高级参数，可直接生成配置文件：{path}"
+  manual_edit_btn: "生成 config.yaml 模板并手动编辑"
+  manual_edit_created: "已按所选语言生成默认配置文件：{path}\n请编辑并替换其中的占位符后重新启动应用。"
+  manual_edit_exists: "配置文件已存在：{path}\n请直接编辑该文件后重新启动应用。"
+  back: "← 上一步"
+  ai_section: "AI Bot 配置"
+  ai_optional_hint: "纯 AI 模式必填；加密聊天模式下可留空跳过。"
+  include_ai_now: "现在同时配置 AI Bot（可选，可稍后在应用内添加）"
+  ai_later_hint: "不勾选将跳过 AI 配置，登录后可在左上角「配置设置 -> AI Bots」中随时添加。"
+  broker_section: "MQTT Broker 配置"
+  bot_name: "Bot 显示名称"
+  bot_type: "接口协议"
+  bot_compat: "厂商兼容"
+  bot_base_url: "API Base URL"
+  bot_model: "模型 ID"
+  bot_api_key: "API Key"
+  broker_name: "Broker 名称"
+  broker_host: "Broker 主机地址"
+  broker_port: "端口"
+  broker_transport: "传输方式"
+  broker_ws_path: "WebSockets 路径"
+  broker_tls: "启用 TLS 加密连接"
+  broker_ca_certs: "CA 证书路径（可选）"
+  broker_ca_certs_hint: "使用自签名 CA 时填写或浏览选择证书文件路径；留空则使用系统默认根证书。"
+  broker_ca_browse: "浏览…"
+  ca_picker_title: "选择 CA 证书文件"
+  broker_username: "用户名（可选）"
+  broker_password: "密码（可选）"
+  broker_client_id: "Client ID（默认随机 32 位）"
+  broker_client_id_hint: "已自动生成 32 位随机 ID 并写入配置以保持持久会话稳定；可重新生成或自定义，留空则由用户 UUID 派生。"
+  broker_client_id_gen: "重新生成"
+  broker_qos: "消息 QoS 等级"
+  broker_qos_1: "QoS 1（至少一次，默认）"
+  broker_qos_2: "QoS 2（恰好一次）"
+  broker_name_required: "请填写 Broker 名称。"
+  broker_host_required: "请填写 Broker 主机地址。"
+  broker_port_invalid: "端口无效：{port}（须为 1–65535 之间的整数）。"
+  broker_auth_pair: "Broker 用户名和密码须同时填写，或同时留空。"
+  save_and_continue: "保存并进入登录"
+  quit: "退出"
+  need_ai_or_broker: "请至少填写一个完整的 AI Bot 或 MQTT Broker。"
+  saved_restart: "配置已保存至 config.yaml，修改 Broker / AI 后请重启应用生效。"
+  saved_applied: "设置已保存并生效。"
+  local_ai_group_option: "本地纯 AI 群聊（无需 Broker / PSK）"
+  local_ai_group_hint: "当前未配置 Broker，将创建本地纯 AI 群聊；引入真实用户前需先配置 Broker。"
+  need_broker_prompt: "引入真实用户需要先配置并启用 MQTT Broker。是否现在打开配置设置？"
+  upgrade_group_prompt: "当前为本地纯 AI 群聊。邀请真实用户需将本群绑定到 MQTT Broker 并升级为端到端加密群聊（升级后必须配置 PSK）。是否继续？"
+  config_title: "配置设置（config.yaml）"
+  tab_general: "通知与通用"
+  tab_brokers: "MQTT Brokers"
+  tab_bots: "AI Bots"
+  notify_mode_label: "终端提醒方式"
+  notify_mode_none: "关闭"
+  notify_mode_bell: "终端响铃 (BEL)"
+  notify_mode_osc: "终端桌面通知 (OSC)"
+  notify_mode_both: "响铃 + 桌面通知"
+  max_file_mb: "单文件大小上限 (1–100 MiB)"
+  add_broker: "新增 Broker"
+  edit_broker: "编辑 Broker"
+  toggle_broker: "启用 / 停用"
+  delete_broker: "删除 Broker"
+  add_bot: "新增 AI Bot"
+  edit_bot: "编辑 AI Bot"
+  delete_bot: "删除 AI Bot"
+  save_config: "保存配置"
+  mention_notify_body: "{name} 在群聊中 @提到了你"
+  new_msg_notify_body: "{name} 发来 {count} 条新消息"

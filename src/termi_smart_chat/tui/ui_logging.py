@@ -6,6 +6,8 @@ from threading import Lock
 
 from loguru import logger
 
+from termi_smart_chat.model import constant
+
 
 def redact(value: str) -> str:
     value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value)
@@ -60,7 +62,7 @@ class UiLogBuffer:
             self.sequence += 1
             if len(self._entries) == self._entries.maxlen:
                 self.dropped += 1
-            self._entries.append(LogEntry(self.sequence, record["time"].strftime("%H:%M:%S"),
+            self._entries.append(LogEntry(self.sequence, record["time"].strftime(constant.LOG_TIME_FORMAT),
                                           record["level"].no, record["level"].name, module,
                                           redact(text)))
 
@@ -71,3 +73,4 @@ class UiLogBuffer:
     def install(self) -> int:
         return logger.add(self.sink, level="DEBUG", format="{message}", catch=True,
                           diagnose=False, backtrace=False)
+

@@ -24,7 +24,7 @@ from termi_smart_chat.service.base import BrokerManager, EventSink, ack_rejectio
 from termi_smart_chat.util.id_generator import compact_uuid
 from termi_smart_chat.util.logging import sanitize
 from termi_smart_chat.util.time import utc_now
-from termi_smart_chat.util.topics import presence_topic
+from termi_smart_chat.util.topics import is_retain_allowed, presence_topic
 
 DEFAULT_MAX_PACKET = 1024 * 1024
 ACK_TIMEOUT = 30.0
@@ -33,7 +33,6 @@ QUEUE_MAX_BYTES = 32 * 1024 * 1024
 HANDOFF_MAX = 64
 STOP_JOIN_SECONDS = 2.0
 SUBSCRIBE_QOS = 1
-RETAIN_ALLOWED_SUFFIXES = ("/presence", "/announcement")
 
 
 @dataclass
@@ -329,8 +328,8 @@ class PahoBrokerManager(BrokerManager):
     async def publish(self, broker: str, topic: str, payload: bytes, *, qos: int | None = None,
                       retain: bool = False) -> None:
         conn = self._conn(broker)
-        if retain and not topic.endswith(RETAIN_ALLOWED_SUFFIXES):
-            raise ValueError("retain is only allowed for presence and announcement")
+        if retain and not is_retain_allowed(topic):
+            raise ValueError("retain is only allowed for presence, announcement, and contact control")
         client = conn.client
         if client is None or not conn.connected:
             raise BrokerUnavailable(broker)

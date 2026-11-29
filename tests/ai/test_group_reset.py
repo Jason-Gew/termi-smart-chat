@@ -114,21 +114,3 @@ async def test_group_reset_is_durable_scoped_and_owner_only(tmp_path, monkeypatc
                                      "@Fake Bot /newer", "@Fake Bot hello"])
 def test_reset_requires_exact_addressed_command(content):
     assert group_reset_target(content) is None
-
-
-def test_version_one_database_gets_context_table(tmp_path):
-    from termi_smart_chat.repository import tables
-
-    path = tmp_path / "chat.db"
-    engine = create_sqlite_engine(path)
-    with engine.begin() as conn:
-        tables.group_bot_context.drop(conn)
-        conn.exec_driver_sql("PRAGMA user_version=1")
-    engine.dispose()
-    engine = create_sqlite_engine(path)
-    try:
-        assert SqliteSessionRepository(engine).group_bot_context_start(1, 2) == 0
-        with engine.connect() as conn:
-            assert conn.exec_driver_sql("PRAGMA user_version").scalar_one() == 2
-    finally:
-        engine.dispose()

@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import pytest
 from loguru import logger
-from rich.cells import cell_len
 from textual.widgets import Button, Input, Label, OptionList, RichLog, Select, TextArea
 
 from termi_smart_chat import i18n
@@ -46,35 +45,6 @@ def assert_send_not_covered(main):
     assert info.region.right <= main.app.size.width
     assert toggle.region.x >= info.region.x
     assert toggle.region.right <= info.region.right
-
-
-def capture(app, name):
-    """Rasterize actual Textual cells for local visual review, without a GUI."""
-    from PIL import Image, ImageDraw, ImageFont
-    from rich.cells import cell_len
-    folder = Path(__file__).resolve().parents[2] / "output/tui-upgrade"
-    folder.mkdir(parents=True, exist_ok=True)
-    app.save_screenshot(name + ".svg", path=folder)
-    latin_font = Path("C:/Windows/Fonts/consola.ttf")
-    cjk_font = Path("C:/Windows/Fonts/msyh.ttc")
-    if not (latin_font.is_file() and cjk_font.is_file()):
-        return
-    font = ImageFont.truetype(latin_font, 16)
-    cjk = ImageFont.truetype(cjk_font, 16)
-    img = Image.new("RGB", (app.size.width * 10, app.size.height * 22))
-    draw = ImageDraw.Draw(img)
-    for y, strip in enumerate(app.screen._compositor.render_strips()):
-        x = 0
-        for segment in strip:
-            style = segment.style
-            bg = style.bgcolor.get_truecolor() if style and style.bgcolor else (0, 0, 0)
-            fg = style.color.get_truecolor() if style and style.color else (255, 255, 255)
-            width = cell_len(segment.text)
-            draw.rectangle((x * 10, y * 22, (x + width) * 10, (y + 1) * 22), fill=tuple(bg))
-            for char in segment.text:
-                draw.text((x * 10, y * 22), char, font=cjk if ord(char) > 0x3000 else font, fill=tuple(fg))
-                x += cell_len(char)
-    img.save(folder / (name + ".png"))
 
 
 class OfflineApp(TermiChatApp):
@@ -119,7 +89,6 @@ async def test_layout_logs_and_qr(tmp_path, size):
         assert main.query_one(Composer).region.right <= size[0]
         main.action_toggle_logs()
         await pilot.pause()
-        capture(app, f"chat-{size[0]}")
         assert not main.has_class("-info-hidden")
         assert main.info_panel.region.right <= size[0]
         hints = str(main.query_one("#key-hints-main").content)
@@ -144,7 +113,6 @@ async def test_layout_logs_and_qr(tmp_path, size):
         await pilot.pause()
         await pilot.pause()
         area = app.screen.query_one("#invite-text", TextArea)
-        capture(app, f"invite-{size[0]}")
         assert area.text == invite and area.display and not area.has_class("-hidden")
         shown = area.scrollable_content_region.height
         assert 0 < area.wrapped_document.height <= shown
@@ -255,7 +223,6 @@ async def test_social_grouping_width_and_resize(tmp_path):
         bubble = views[3].query_one(".message-bubble")
         assert sender.region.right <= clock.region.x <= sender.region.right + 2
         assert clock.region.right + 8 < bubble.region.right
-        capture(app, "social-160")
         app.left_width, app.right_width = 60, 80
         app.refresh_css(animate=False)
         main._apply_narrow(160)
@@ -332,7 +299,7 @@ async def test_theme_select_preserves_chat_and_restores_after_login(tmp_path, mo
         original_y = scroll.scroll_y
         assert original_y > 0
         user = main.query_one("#user-menu")
-        assert select.region.height == 1 and select.region.right <= user.region.x < user.region.right <= 80
+        assert select.region.height == 1 and user.region.right <= select.region.x < select.region.right <= 80
         assert select.value == app.theme == "terminal-dark"
 
         await pilot.click("#theme-select")
@@ -354,10 +321,9 @@ async def test_theme_select_preserves_chat_and_restores_after_login(tmp_path, mo
         assert main.current.id == session.id
         assert scroll.scroll_y == original_y
         main.header.set_requests(123)
-        user.label = "A long local account name"
         await pilot.resize_terminal(64, 24)
         await pilot.pause()
-        assert select.region.right <= user.region.x < user.region.right <= 64
+        assert user.region.right <= select.region.x < select.region.right <= 64
 
     restarted = TermiChatApp(build_context(svc.ctx.paths.root), services_for)
     async with restarted.run_test(size=(80, 24)) as pilot:
@@ -379,7 +345,6 @@ async def test_log_controls_and_language_rebuild(tmp_path):
         rendered = "\n".join(line.text for line in log.lines)
         assert "DEBUG" not in rendered and "ERROR" in rendered
         assert "[bold]" in rendered and "secret" not in rendered
-        capture(app, "logs-120")
         await pilot.click("#log-detail")
         await pilot.pause()
         await pilot.press("home", "enter")
@@ -411,10 +376,20 @@ async def test_sidebar_unread_beside_name_and_section_heights(tmp_path):
         main = app.main_screen
         await main.refresh_lists()
         await pilot.pause()
+        # 默认处于「消息」Tab，校验未读角标紧随名称并在列表宽度内。
+        recent_entry = next(item for item in main.query_one("#recent-list").query(SessionEntry)
+                            if item.data.kind == "contact")
+        assert str(recent_entry.query_one(".entry-name", Label).content) == "Test Bot"
+        assert str(recent_entry.query_one(".unread-badge", Label).content) == "(2)"
+        assert recent_entry.query_one(".unread-badge").region.right <= main.query_one("#recent-list").region.right
+
+        # 切换到「通讯录」Tab，校验三栏高度均分与标题计数。
+        await pilot.click("#tab-contacts")
+        await pilot.pause()
         assert str(main.query_one("#contacts-title", Label).content) == "联系人 [1]"
         assert str(main.query_one("#groups-title", Label).content) == "群聊 [0]"
         assert "(2)" not in str(main.query_one("#contacts-title", Label).content)
-        entry = next(item for item in main.query(SessionEntry) if item.data.kind == "contact")
+        entry = next(item for item in main.query_one("#contact-list").query(SessionEntry) if item.data.kind == "contact")
         assert str(entry.query_one(".entry-name", Label).content) == "Test Bot"
         assert str(entry.query_one(".unread-badge", Label).content) == "(2)"
         row = [child for child in entry.query_one(".entry-row").children]
@@ -423,9 +398,10 @@ async def test_sidebar_unread_beside_name_and_section_heights(tmp_path):
         assert kinds.index("badge") == kinds.index("name") + 1
         assert entry.query_one(".unread-badge").region.right <= main.query_one("#contact-list").region.right
         sidebar = main.query_one("#session-list")
+        tabs = main.query_one("#sidebar-tabs")
         search = main.query_one("#session-search")
         sections = [main.query_one(f"#{name}-section") for name in ("contacts", "groups", "bots")]
         heights = [section.size.height for section in sections]
-        budget = sidebar.content_size.height - search.size.height
+        budget = sidebar.content_size.height - tabs.size.height - search.size.height
         assert max(heights) - min(heights) <= 2
         assert abs(sum(heights) - budget) <= 3

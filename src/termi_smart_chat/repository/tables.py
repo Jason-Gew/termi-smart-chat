@@ -95,6 +95,8 @@ session = Table(
     Column("announcement", TEXT),
     Column("announcement_at", UtcDateTimeType),
     Column("last_read_message_id", Integer),
+    Column("pinned", BoolIntType, CheckConstraint("pinned IN (0, 1)"), nullable=False, server_default=text("0")),
+    Column("notify_mode", TEXT, nullable=False, server_default=text("'all'")),
     *_timestamps(),
 )
 Index("uq_session_peer", session.c.type, session.c.peer_user_id, unique=True,
@@ -114,6 +116,7 @@ session_member = Table(
     Column("user_id", Integer, ForeignKey("app_user.id"), nullable=False),
     Column("role", TEXT, nullable=False),
     Column("status", TEXT, nullable=False),
+    Column("alias", TEXT),
     Column("bot_permission", JsonTextType),
     *_timestamps(),
     UniqueConstraint("session_id", "user_id"),

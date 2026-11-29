@@ -1,9 +1,8 @@
-import base64
-import binascii
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-
+# noinspection PyPackageRequirements
 from rich.text import Text
 
 from textual import events, on
@@ -11,22 +10,35 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Checkbox, Input, Label, OptionList, SelectionList, Static, TextArea
+from textual.widgets import (
+    Button, Checkbox, DirectoryTree, Input, Label, OptionList, Select, SelectionList, Static, TextArea
+)
 from textual.widgets.option_list import Option
 
 from termi_smart_chat.i18n import t
+from termi_smart_chat.model import constant
 from termi_smart_chat.model.broker import BrokerStatus
+from termi_smart_chat.model.exception import DomainError
 from termi_smart_chat.model.journal import PendingRequest, PendingType
 from termi_smart_chat.model.sessions import BotPermission
-from termi_smart_chat.service.encryption import psk_check_code
-from termi_smart_chat.tui.format import format_local
+from termi_smart_chat.service.encryption import decode_psk, psk_check_code
+from termi_smart_chat.tui.cjk_compositor import CjkSafeCompositor
+from termi_smart_chat.tui.format import format_local, format_size
+from termi_smart_chat.util.clipboard_image import grab_clipboard_upload, parse_dropped_paths
+from termi_smart_chat.util.filesystem import is_windows_platform, list_windows_drives, safe_file_size
+from termi_smart_chat.util.mentions import normalize_bot_alias
 from termi_smart_chat.util.open_path import open_path
 from termi_smart_chat.util.qr import save_qr_png
 from termi_smart_chat.util.time import utc_now
 
 
-class Dialog[T](ModalScreen[T]):
-    BINDINGS = [Binding("escape", "cancel", show=False)]
+class Dialog[T](ModalScreen[T | None]):
+
+    BINDINGS = [Binding(constant.KEY_ESCAPE, "cancel", show=False)]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._compositor = CjkSafeCompositor()
 
     def action_cancel(self) -> None:
         self.dismiss(None)
@@ -97,12 +109,44 @@ class FormDialog(Dialog[dict[str, str]]):
         self.dismiss(self._values() if event.button.id == "ok" else None)
 
 
+class NewGroupDialog(FormDialog):
+    """新建群弹窗；存在单个 Broker 时允许一键勾选创建本地纯 AI 群。"""
+
+    def __init__(self, *, offer_local_ai: bool = False, hint: str = "") -> None:
+        super().__init__(
+            t("dialog.new_group_title"),
+            [FormField("name", t("dialog.group_name")), FormField("description", t("dialog.group_description"))],
+            t("dialog.create"),
+            hint=hint,
+        )
+        self.offer_local_ai = offer_local_ai
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Label(self._title, classes="dialog-title", markup=False)
+            if self._hint:
+                yield Static(self._hint, classes="dialog-hint", markup=False)
+            for field in self._fields:
+                yield Label(field.label, classes="field-label", markup=False)
+                yield Input(value=field.value, placeholder=field.placeholder, password=field.password,
+                            id=f"field-{field.id}", classes="dialog-input")
+            if self.offer_local_ai:
+                yield Checkbox(t("setup.local_ai_group_option"), False, id="field-local-ai")
+            yield _buttons(Button(self._submit, id="ok", variant="primary"), Button(t("dialog.cancel"), id="cancel"))
+
+    def _values(self) -> dict[str, str]:
+        values = super()._values()
+        if self.offer_local_ai:
+            values["local_ai"] = "1" if self.query_one("#field-local-ai", Checkbox).value else ""
+        return values
+
+
 class SelectDialog(Dialog[str]):
 
-    def __init__(self, title: str, options: list[tuple[str, str]], *, wide: bool = False) -> None:
+    def __init__(self, title: str, options: Sequence[tuple[str, str]], *, wide: bool = False) -> None:
         super().__init__()
         self._title = title
-        self._options = options
+        self._options = list(options)
         self._wide = wide
 
     def compose(self) -> ComposeResult:
@@ -147,12 +191,20 @@ class AIHistoryList(OptionList):
 class AIHistoryDialog(SelectDialog):
     """Enter opens the selected conversation; buttons manage the highlighted row."""
 
-    BINDINGS = [Binding("delete", "delete_selected", show=False)]
+    BINDINGS = [Binding(constant.KEY_DELETE, "delete_selected", show=False)]
 
-    def __init__(self, *args, selected_index: int = 0, scroll_y: float = 0, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self.selected_index = selected_index
-        self.saved_scroll_y = scroll_y
+    def __init__(
+        self,
+        title: str,
+        options: Sequence[tuple[str, str]],
+        *,
+        wide: bool = False,
+        selected_index: int = 0,
+        scroll_y: float = 0.0,
+    ) -> None:
+        super().__init__(title, options, wide=wide)
+        self.selected_index: int = selected_index
+        self.saved_scroll_y: float = float(scroll_y)
 
     def on_mount(self) -> None:
         options = self.query_one(AIHistoryList)
@@ -165,10 +217,12 @@ class AIHistoryDialog(SelectDialog):
 
     def _manage_selected(self, action: str) -> None:
         options = self.query_one(AIHistoryList)
-        if options.highlighted is not None:
-            self.selected_index = options.highlighted
-            self.saved_scroll_y = options.scroll_y
-            selected = options.get_option_at_index(options.highlighted).id
+        highlighted = options.highlighted
+        if isinstance(highlighted, int):
+            self.selected_index = highlighted
+            scroll_y = options.scroll_y
+            self.saved_scroll_y = float(scroll_y) if isinstance(scroll_y, (int, float)) else 0.0
+            selected = options.get_option_at_index(highlighted).id
             self.dismiss(f"{action}:{selected}")
 
     def compose(self) -> ComposeResult:
@@ -248,6 +302,9 @@ class PendingDialog(Dialog[tuple[PendingRequest, str]]):
         if r.type == PendingType.GROUP_JOIN:
             return t("dialog.pending_group", name=r.from_name, group=r.group_name or "-",
                      fingerprint=r.fingerprint or "-")
+        if r.bot_alias:
+            return t("dialog.pending_bot_alias", name=r.from_name, bot=r.bot_name or "-",
+                     group=r.group_name or "-", alias=r.bot_alias)
         return t("dialog.pending_bot", name=r.from_name, bot=r.bot_name or "-", group=r.group_name or "-")
 
     def compose(self) -> ComposeResult:
@@ -274,17 +331,29 @@ class PendingDialog(Dialog[tuple[PendingRequest, str]]):
         self.dismiss((self._requests[int(index)], action))
 
 
-class BotPermissionDialog(Dialog[BotPermission]):
+@dataclass
+class BotConfigResult:
+    permission: BotPermission
+    alias: str | None = None
 
-    def __init__(self, bot_name: str, members: list[tuple[str, str]], current: BotPermission) -> None:
+
+class BotPermissionDialog(Dialog[BotConfigResult]):
+
+    def __init__(self, bot_name: str, members: list[tuple[str, str]], current: BotPermission, *,
+                 alias: str = "") -> None:
         super().__init__()
         self._bot_name = bot_name
         self._members = members
         self._current = current
+        self._alias = alias
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             yield Label(t("dialog.bot_permission_title", bot=self._bot_name), classes="dialog-title", markup=False)
+            yield Label(t("dialog.bot_alias_label"), classes="field-label")
+            yield Input(value=self._alias, id="bot-alias", classes="dialog-input")
+            yield Static(t("dialog.bot_alias_hint"), classes="dialog-hint", markup=False)
+            yield Label("", id="bot-alias-error", classes="dialog-error", markup=False)
             yield Checkbox(t("dialog.read_history"), self._current.read_history, id="read-history")
             yield Label(t("dialog.allowed_members"), classes="field-label")
             yield SelectionList[str](*((name, uuid, uuid in self._current.allowed_members)
@@ -292,31 +361,35 @@ class BotPermissionDialog(Dialog[BotPermission]):
             yield _buttons(Button(t("dialog.approve"), id="ok", variant="primary"),
                            Button(t("dialog.cancel"), id="cancel"))
 
+    @on(Input.Changed, "#bot-alias")
+    def _alias_changed(self) -> None:
+        self.query_one("#bot-alias-error", Label).update("")
+
+    @on(Input.Submitted, "#bot-alias")
+    def _alias_submitted(self) -> None:
+        self._confirm()
+
+    def _confirm(self) -> None:
+        raw_alias = self.query_one("#bot-alias", Input).value
+        try:
+            clean_alias = normalize_bot_alias(raw_alias)
+        except DomainError as exc:
+            self.query_one("#bot-alias-error", Label).update(exc.message)
+            return
+        self.dismiss(BotConfigResult(
+            permission=BotPermission(
+                read_history=self.query_one("#read-history", Checkbox).value,
+                allowed_members=list(self.query_one("#allowed-members", SelectionList).selected),
+            ),
+            alias=clean_alias,
+        ))
+
     @on(Button.Pressed)
     def _pressed(self, event: Button.Pressed) -> None:
         if event.button.id != "ok":
             self.dismiss(None)
             return
-        self.dismiss(BotPermission(
-            read_history=self.query_one("#read-history", Checkbox).value,
-            allowed_members=list(self.query_one("#allowed-members", SelectionList).selected),
-        ))
-
-
-def decode_psk(text: str) -> bytes | None:
-    text = text.strip()
-    if len(text) == 64:
-        try:
-            return bytes.fromhex(text)
-        except ValueError:
-            return None
-    if len(text) == 44:
-        try:
-            raw = base64.b64decode(text, validate=True)
-        except (binascii.Error, ValueError):
-            return None
-        return raw if len(raw) == 32 else None
-    return None
+        self._confirm()
 
 
 class PskDialog(Dialog[tuple[str, bytes | None]]):
@@ -437,3 +510,189 @@ class BrokerPanel(Dialog[None]):
     @on(Button.Pressed)
     def _pressed(self) -> None:
         self.dismiss(None)
+
+
+class PskVerifyCardDialog(Dialog[None]):
+    """放大展示 8 位 PSK 校验码与带外口头核对说明（严格不含二维码与原始 PSK）。"""
+
+    def __init__(self, check_code: str) -> None:
+        super().__init__()
+        self.check_code = check_code
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Label(t("chat.psk_verify_title"), classes="dialog-title")
+            yield Static(t("chat.psk_verify_body", code=self.check_code), classes="dialog-body", markup=False)
+            yield _buttons(Button(t("dialog.close"), id="cancel", variant="primary"))
+
+    @on(Button.Pressed)
+    def handle_pressed(self) -> None:
+        self.dismiss(None)
+
+
+class SizedDirectoryTree(DirectoryTree):
+    """在目录树中为非目录文件展示易读文件大小。"""
+
+    def render_label(self, node, base_style, style):
+        text = super().render_label(node, base_style, style)
+        if node.data is not None and not node._allow_expand:
+            size = safe_file_size(node.data.path)
+            if size is not None:
+                size_style = (
+                    style + self.get_component_rich_style("directory-tree--hidden", partial=True)
+                    if self.is_mounted else style
+                )
+                text.append(f"  ({format_size(size)})", style=size_style)
+        return text
+
+
+class FilePickerDialog(Dialog[Path]):
+    """集成目录树浏览、跨平台磁盘切换、路径输入/拖放粘贴与剪贴板贴图的 TUI 文件选择器。"""
+
+    def __init__(
+        self,
+        start_dir: Path,
+        tmp_dir: Path,
+        *,
+        platform_name: str | None = None,
+        drives: list[Path] | None = None,
+        title: str | None = None,
+        hint: str | None = None,
+        submit_label: str | None = None,
+        allow_clipboard: bool = True,
+    ) -> None:
+        super().__init__()
+        self.current_dir = start_dir if start_dir.is_dir() else Path.home()
+        self.tmp_dir = tmp_dir
+        self.is_windows = is_windows_platform(platform_name)
+        self.drives = self._resolve_drives(drives) if self.is_windows else []
+        self._last_drive = self._current_drive_value() if self.drives else ""
+        self._syncing_drive = False
+        self.dialog_title = title
+        self.dialog_hint = hint
+        self.submit_label = submit_label
+        self.allow_clipboard = allow_clipboard
+
+    def _resolve_drives(self, drives: list[Path] | None) -> list[Path]:
+        items = list(drives) if drives is not None else list_windows_drives()
+        anchor = self.current_dir.anchor
+        if anchor and not any(str(d).upper() == anchor.upper() for d in items):
+            items.insert(0, Path(anchor))
+        return items
+
+    def _current_drive_value(self) -> str:
+        anchor = self.current_dir.anchor
+        for drive in self.drives:
+            if anchor and str(drive).upper() == anchor.upper():
+                return str(drive)
+        return str(self.drives[0])
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog -wide -file-picker"):
+            yield Label(self.dialog_title or t("dialog.upload_title"), classes="dialog-title", markup=False)
+            yield Static(self.dialog_hint or t("chat.choose_file_hint"), classes="dialog-hint", markup=False)
+            with Horizontal(id="picker-path-row"):
+                if self.is_windows and self.drives:
+                    options = [(str(drive), str(drive)) for drive in self.drives]
+                    yield Select(options, value=self._current_drive_value(), allow_blank=False, id="picker-drive")
+                yield Button(t("chat.parent_dir"), id="picker-up")
+                yield Input(placeholder=t("dialog.upload_hint"), id="picker-path", classes="dialog-input")
+            yield Label(str(self.current_dir), id="picker-dir-label", markup=False)
+            yield SizedDirectoryTree(str(self.current_dir), id="picker-tree")
+            yield Label("", id="picker-error", classes="dialog-error", markup=False)
+            buttons: list[Button] = []
+            if self.allow_clipboard:
+                buttons.append(Button(t("chat.paste_clipboard_image"), id="picker-paste-img"))
+            buttons.append(Button(self.submit_label or t("dialog.send"), id="ok", variant="primary"))
+            buttons.append(Button(t("dialog.cancel"), id="cancel"))
+            yield _buttons(*buttons)
+
+    def on_mount(self) -> None:
+        self.query_one("#picker-path", Input).focus()
+
+    def navigate_to(self, target: Path) -> None:
+        """切换当前浏览目录并同步 Windows 磁盘选择器与目录提示。"""
+        if not target.is_dir():
+            self.query_one("#picker-error", Label).update(t("error.file_not_found", path=target))
+            return
+        self.current_dir = target
+        self.query_one("#picker-tree", SizedDirectoryTree).path = str(target)
+        self.query_one("#picker-dir-label", Label).update(str(target))
+        self.query_one("#picker-error", Label).update("")
+        if self.is_windows and self.query("#picker-drive"):
+            drive_select = self.query_one("#picker-drive", Select)
+            anchor = target.anchor
+            matched = next((str(d) for d in self.drives if anchor and str(d).upper() == anchor.upper()), None)
+            if matched and drive_select.value != matched:
+                self._syncing_drive = True
+                try:
+                    self._last_drive = matched
+                    drive_select.value = matched
+                finally:
+                    self._syncing_drive = False
+
+    def on_paste(self, event: events.Paste) -> None:
+        dropped = parse_dropped_paths(event.text)
+        if dropped:
+            event.stop()
+            event.prevent_default()
+            self.query_one("#picker-path", Input).value = str(dropped[0])
+            self.query_one("#picker-error", Label).update("")
+
+    @on(Select.Changed, "#picker-drive")
+    def handle_drive_changed(self, event: Select.Changed) -> None:
+        if self._syncing_drive or not isinstance(event.value, str):
+            return
+        if event.value == self._last_drive:
+            return
+        self._last_drive = event.value
+        target = Path(event.value)
+        if target != self.current_dir:
+            self.navigate_to(target)
+
+    @on(DirectoryTree.FileSelected)
+    def handle_file_selected(self, event: DirectoryTree.FileSelected) -> None:
+        event.stop()
+        self.query_one("#picker-path", Input).value = str(event.path)
+        self.query_one("#picker-error", Label).update("")
+
+    @on(Input.Submitted, "#picker-path")
+    def handle_submit(self) -> None:
+        self.confirm_selection()
+
+    @on(Button.Pressed)
+    def handle_button(self, event: Button.Pressed) -> None:
+        event.stop()
+        button_id = event.button.id or ""
+        if button_id == "cancel":
+            self.dismiss(None)
+        elif button_id == "picker-up":
+            parent = self.current_dir.parent
+            if parent != self.current_dir and parent.is_dir():
+                self.navigate_to(parent)
+        elif button_id == "picker-paste-img":
+            pasted = grab_clipboard_upload(self.tmp_dir)
+            if pasted is None:
+                self.query_one("#picker-error", Label).update(t("error.clipboard_no_image"))
+                return
+            self.dismiss(pasted)
+        elif button_id == "ok":
+            self.confirm_selection()
+
+    def confirm_selection(self) -> None:
+        raw = self.query_one("#picker-path", Input).value.strip().strip('"').strip("'")
+        if not raw:
+            self.query_one("#picker-error", Label).update(t("error.file_not_found", path="-"))
+            return
+        dropped = parse_dropped_paths(raw)
+        candidate = dropped[0] if dropped else Path(raw).expanduser()
+        if candidate.is_dir():
+            self.navigate_to(candidate)
+            self.query_one("#picker-path", Input).value = ""
+            return
+        if not candidate.is_file():
+            self.query_one("#picker-error", Label).update(t("error.file_not_found", path=candidate))
+            return
+        self.dismiss(candidate)
+
+

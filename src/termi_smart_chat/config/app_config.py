@@ -13,6 +13,7 @@ from termi_smart_chat.config.bootstrap import create_default_config, placeholder
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 LogLevel = Literal["TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"]
+NotificationMode = Literal["none", "bell", "osc", "both"]
 
 
 class AppSection(BaseModel):
@@ -25,6 +26,7 @@ class AppSection(BaseModel):
     # 控制台字符高度（像素）。None 表示不改终端字体。
     font_size: int | None = Field(default=None, ge=8, le=72)
     max_file_mb: int = Field(default=20, ge=1, le=100)
+    notification_mode: NotificationMode = "bell"
     log_level: LogLevel = "INFO"
     log_dir: str = "log"
 
@@ -98,7 +100,7 @@ class AppConfig(BaseModel):
 
     app: AppSection = AppSection()
     presence: PresenceConfig = PresenceConfig()
-    brokers: list[BrokerConfig]
+    brokers: list[BrokerConfig] = []
     ai: AIConfig = AIConfig()
     web_search: WebSearchConfig = WebSearchConfig()
 
@@ -110,8 +112,8 @@ class AppConfig(BaseModel):
         endpoints = [b.endpoint for b in self.brokers]
         if len(endpoints) != len(set(endpoints)):
             raise ValueError("brokers: host:port must be unique")
-        if not any(b.enabled for b in self.brokers):
-            raise ValueError("brokers: at least one broker must be enabled")
+        if not any(b.enabled for b in self.brokers) and not self.ai.bots:
+            raise ValueError("config: at least one enabled broker or AI bot must be configured")
         bot_names = [b.name for b in self.ai.bots]
         if len(bot_names) != len(set(bot_names)):
             raise ValueError("ai.bots: name must be unique")

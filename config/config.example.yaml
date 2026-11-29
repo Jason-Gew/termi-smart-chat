@@ -11,6 +11,7 @@ app:
   font_size: null              # 字符高度（像素），取值 8~72；null 表示不改终端字体
                                # 只对经典 Windows 控制台生效。Windows Terminal 和 Cursor 终端自己决定字号
   max_file_mb: 20              # 单文件上限，取值 1~100
+  notification_mode: bell      # 终端提醒方式：none / bell / osc / both
   log_level: INFO              # 控制台日志级别；文件固定 DEBUG
   log_dir: log                 # 应用日志目录，相对项目根；UTC 按日轮转，保留 14 天
 
@@ -23,15 +24,15 @@ presence:
 # name 在本地唯一，会话和联系人通过它绑定 Broker；改名等同于删除后新增
 # host:port 必须唯一，导入邀请时靠它匹配 Broker
 brokers:
-  - name: test-mqtt-broker
+  - name: EMQX
     enabled: true              # false 表示不连接，绑定它的会话变为只读
-    host: mqtt.example.com
+    host: broker.emqx.io
     port: 8883
     transport: tcp             # tcp / websockets
     ws_path: /mqtt             # 仅 transport 为 websockets 时使用
     tls: true
-    ca_certs: null             # 自签名 CA 证书路径，可选
-    username: alice
+    ca_certs: "<broker.emqx.io-ca.crt>" # Need to download from https://www.emqx.com/en/mqtt/public-mqtt5-broker
+    username: "<broker-username>"
     password: "<broker-password>"
     client_id: null            # 默认为 tsc-<用户 UUID 的 hex>，必须保持稳定
     topic_prefix: tsc
@@ -39,16 +40,16 @@ brokers:
     keepalive_seconds: 30
     session_expiry_hours: 168  # Broker 为离线客户端保留会话和消息的时长
 
-  - name: test-mqtt-lab        # WSS + 自签名 CA
-    enabled: true
-    host: 192.168.1.20
+  - name: FREE-MQTT            # Public Broker
+    enabled: false
+    host: broker.freemqtt.com
     port: 8084
     transport: websockets
     ws_path: /mqtt
     tls: true
-    ca_certs: config/lab-ca.pem
-    username: alice
-    password: "<broker-password>"
+    ca_certs: "<>"                # Download from https://freemqtt.com
+    username: "<broker-username>" # See from https://freemqtt.com
+    password: "<broker-password>" # See from https://freemqtt.com
     client_id: null
     topic_prefix: tsc
     qos: 2
@@ -56,23 +57,6 @@ brokers:
     session_expiry_hours: 72
     receive_maximum: 20          # 未确认的 QoS 1/2 上限，也是点对点文件的在途分片数
 
-  # 公共测试 Broker。没有访问控制，只用于联调，不要用来传真实内容。
-  - name: emqx-public
-    enabled: false
-    host: broker.emqx.io
-    port: 8883
-    transport: tcp
-    ws_path: /mqtt
-    tls: true
-    ca_certs: key/broker.emqx.io-ca.crt   # DigiCert Global Root CA
-    username: null                         # 匿名连接，不发送用户名和密码
-    password: null
-    client_id: null
-    topic_prefix: tsc
-    qos: 1
-    keepalive_seconds: 30
-    session_expiry_hours: 1                # 公共 Broker 可能缩短会话保留时间
-    receive_maximum: 20                    # 未确认的 QoS 1/2 上限，也是点对点文件的在途分片数
 
 ai:
   context_messages: 20         # 历史消息上限，范围 0–100；AI 私聊可在会话详情临时覆盖
@@ -131,7 +115,7 @@ web_search:
   enabled: false              # 此开关和 Bot 的 web_search 都开启时才提供搜索工具
   provider: tavily
   timeout_seconds: 20         # 1–3600，修改后重启生效；Tavily SDK 上限 120 秒
-  max_tool_rounds: 3          # 每次回答最多 3 轮工具调用，之后进入最终回答
+  max_tool_rounds: 5          # 每次回答最多 3 轮工具调用，之后进入最终回答
   max_search_calls: 5         # 每次回答最多 5 次调用尝试，一轮可有多次
   tavily:
     api_key: "<tavily-api-key>"

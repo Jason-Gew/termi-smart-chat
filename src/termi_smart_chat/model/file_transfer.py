@@ -16,6 +16,7 @@ class TransferStatus(StrEnum):
     STALLED = "stalled"
     DONE = "done"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 class FileTransfer(BaseModel):

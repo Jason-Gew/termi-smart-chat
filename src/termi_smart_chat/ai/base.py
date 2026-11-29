@@ -89,7 +89,7 @@ class BotService(ABC):
     def set_context_messages(self, session_id: int, count: int | None) -> None: ...
 
     @abstractmethod
-    def chat(self, session_id: int, content: str) -> AsyncIterator[str]:
+    def chat(self, session_id: int, content: str, reply_to: str | None = None) -> AsyncIterator[str]:
         """保存用户消息并流式生成回复，按顺序产出文本增量；界面通过 EventSink 的 MessageChanged 刷新。"""
 
     @abstractmethod
@@ -101,7 +101,7 @@ class BotService(ABC):
         ...
 
     @abstractmethod
-    async def request_join(self, group_session_id: int, bot_name: str) -> None:
+    async def request_join(self, group_session_id: int, bot_name: str, *, preferred_alias: str | None = None) -> None:
         """把本机配置的 Bot 拉进群；群主本人发起时由界面随后设置权限。"""
 
     @abstractmethod
