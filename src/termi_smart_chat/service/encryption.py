@@ -5,6 +5,7 @@ import os
 import threading
 import uuid
 from pathlib import Path
+from typing import override
 
 from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives import hashes, serialization
@@ -89,9 +90,11 @@ class FileKeyStore(KeyStore):
     def _path(self, user_uuid: str) -> Path:
         return self._key_dir / user_uuid / "keystore.enc"
 
+    @override
     def exists(self, user_uuid: str) -> bool:
         return self._path(user_uuid).is_file()
 
+    @override
     def create(self, user_uuid: str, password: str) -> IdentityKeys:
         if self.exists(user_uuid):
             raise AuthError("error.keystore_exists")
@@ -107,6 +110,7 @@ class FileKeyStore(KeyStore):
             self._write()
         return _identity(user_uuid, data)
 
+    @override
     def unlock(self, user_uuid: str, password: str) -> IdentityKeys:
         path = self._path(user_uuid)
         if not path.is_file():
@@ -122,6 +126,7 @@ class FileKeyStore(KeyStore):
             self._user_uuid, self._kdf, self._key, self._data = user_uuid, stored.kdf, key, data
         return _identity(user_uuid, data)
 
+    @override
     def change_password(self, old_password: str, new_password: str) -> None:
         if self._user_uuid is None:
             raise AuthError("error.not_logged_in")
@@ -132,10 +137,12 @@ class FileKeyStore(KeyStore):
             self._kdf, self._key = kdf, key
             self._write()
 
+    @override
     def get_group_key(self, group_uuid: str, version: int) -> bytes | None:
         data = self._require()
         return data.group_keys.get(group_uuid, {}).get(str(version))
 
+    @override
     def put_group_key(self, group_uuid: str, version: int, key: bytes) -> None:
         if len(key) != 32:
             raise ValueError("group key must be 32 bytes")
@@ -146,9 +153,11 @@ class FileKeyStore(KeyStore):
             data.group_keys.setdefault(group_uuid, {})[str(version)] = key
             self._write()
 
+    @override
     def get_psk(self, session_uuid: str) -> bytes | None:
         return self._require().psk.get(session_uuid)
 
+    @override
     def reveal_psk(self, session_uuid: str, password: str) -> bytes | None:
         with self._lock:
             data = self._require()
@@ -160,6 +169,7 @@ class FileKeyStore(KeyStore):
                 raise AuthError("error.wrong_password") from None
             return data.psk.get(session_uuid)
 
+    @override
     def set_psk(self, session_uuid: str, psk: bytes | None) -> None:
         if psk is not None and len(psk) != 32:
             raise ValueError("psk must be 32 bytes")
@@ -173,9 +183,11 @@ class FileKeyStore(KeyStore):
                 data.psk_confirmed[session_uuid] = False
             self._write()
 
+    @override
     def psk_confirmed(self, session_uuid: str) -> bool:
         return bool(self._require().psk_confirmed.get(session_uuid))
 
+    @override
     def set_psk_confirmed(self, session_uuid: str, confirmed: bool) -> None:
         with self._lock:
             data = self._require()
@@ -242,9 +254,11 @@ class AesGcmCryptoService(CryptoService):
         self._ed = Ed25519PrivateKey.from_private_bytes(identity.ed25519_private)
         self._x = X25519PrivateKey.from_private_bytes(identity.x25519_private)
 
+    @override
     def fingerprint(self, ed25519_public: bytes, x25519_public: bytes) -> str:
         return fingerprint_of(ed25519_public, x25519_public)
 
+    @override
     def direct_key(self, peer_x25519_public: bytes, session_uuid: str, psk: bytes | None) -> bytes:
         try:
             shared = self._x.exchange(X25519PublicKey.from_public_bytes(peer_x25519_public))
@@ -252,9 +266,11 @@ class AesGcmCryptoService(CryptoService):
             raise CryptoError("error.crypto_invalid_peer_key") from e
         return _hkdf(shared + (psk or b""), uuid.UUID(session_uuid).bytes, b"tsc/direct/v1")
 
+    @override
     def group_message_key(self, group_key: bytes, group_uuid: str, key_version: int, psk: bytes | None) -> bytes:
         return _hkdf(group_key + (psk or b""), uuid.UUID(group_uuid).bytes, f"tsc/group/v1/{key_version}".encode())
 
+    @override
     def encrypt(self, header: EnvelopeHeader, payload: BaseModel, key: bytes) -> Envelope:
         aad = header.canonical()
         nonce = os.urandom(12)
@@ -262,8 +278,8 @@ class AesGcmCryptoService(CryptoService):
         signature = self._ed.sign(aad + nonce + ciphertext)
         return Envelope(**header.model_dump(), nonce=nonce, ciphertext=ciphertext, signature=signature)
 
-    def decrypt[T: BaseModel](self, envelope: Envelope, key: bytes, sender_ed25519_public: bytes,
-                              payload_type: type[T]) -> T:
+    @override
+    def decrypt[T: BaseModel](self, envelope: Envelope, key: bytes, sender_ed25519_public: bytes, payload_type: type[T]) -> T:
         aad = envelope.header().canonical()
         try:
             Ed25519PublicKey.from_public_bytes(sender_ed25519_public).verify(
@@ -273,12 +289,15 @@ class AesGcmCryptoService(CryptoService):
         except (InvalidSignature, InvalidTag, ValueError, ValidationError) as e:
             raise CryptoError("error.crypto_failed") from e
 
+    @override
     def sign(self, data: bytes) -> bytes:
         return self._ed.sign(data)
 
+    @override
     def verify(self, ed25519_public: bytes, data: bytes, signature: bytes) -> bool:
         try:
             Ed25519PublicKey.from_public_bytes(ed25519_public).verify(signature, data)
             return True
         except (InvalidSignature, ValueError):
             return False
+

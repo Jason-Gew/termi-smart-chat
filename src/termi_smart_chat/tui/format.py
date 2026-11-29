@@ -5,6 +5,7 @@ from datetime import datetime
 from rich.cells import cell_len
 
 from termi_smart_chat.i18n import t
+from termi_smart_chat.model import constant
 from termi_smart_chat.util.time import to_local, utc_now
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
@@ -17,19 +18,20 @@ def clean_text(text: str) -> str:
 
 def format_size(size: int) -> str:
     value = float(size)
-    for unit in ("B", "KB", "MB", "GB"):
-        if value < 1024 or unit == "GB":
-            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+    last_unit = constant.SIZE_UNITS[-1]
+    for unit in constant.SIZE_UNITS:
+        if value < 1024 or unit == last_unit:
+            return f"{value:.0f} {unit}" if unit == constant.SIZE_UNITS[0] else f"{value:.1f} {unit}"
         value /= 1024
-    return f"{size} B"
+    return f"{size} {constant.SIZE_UNITS[0]}"
 
 
 def format_time(value: datetime) -> str:
-    return to_local(value).strftime("%H:%M")
+    return to_local(value).strftime(constant.TIME_FORMAT)
 
 
 def format_date(value: datetime) -> str:
-    return to_local(value).strftime("%Y-%m-%d")
+    return to_local(value).strftime(constant.DATE_FORMAT)
 
 
 def clip_text(text: str, width: int) -> str:
@@ -40,17 +42,17 @@ def clip_text(text: str, width: int) -> str:
     if cell_len(text) <= width:
         return text
     if width == 1:
-        return "…"
+        return constant.SYMBOL_ELLIPSIS
     kept = ""
     for char in text:
         if cell_len(kept + char) > width - 1:
             break
         kept += char
-    return kept + "…"
+    return kept + constant.SYMBOL_ELLIPSIS
 
 
 def format_local(value: datetime) -> str:
-    return to_local(value).strftime("%Y-%m-%d %H:%M")
+    return to_local(value).strftime(constant.DATETIME_FORMAT)
 
 
 def relative_ago(value: datetime) -> str:

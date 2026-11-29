@@ -48,7 +48,7 @@ class BotPermission(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     read_history: bool = False
-    allowed_members: list[str] = []          # 允许 @ 该 Bot 的成员 UUID
+    allowed_members: list[str] = []         # 允许 @ 该 Bot 的成员 UUID
 
 
 class Session(BaseModel):
@@ -57,7 +57,7 @@ class Session(BaseModel):
     type: SessionType
     status: SessionStatus
     name: str | None = None
-    remark: str | None = None  # Local alias; never included in shared group state.
+    remark: str | None = None               # Local alias; never included in shared group state.
     description: str | None = None
     broker: str | None = None
     topic: str | None = None
@@ -97,6 +97,7 @@ class SessionMember(BaseModel):
     user_id: int
     role: MemberRole
     status: MemberStatus = MemberStatus.ACTIVE
+    alias: str | None = None
     bot_permission: BotPermission | None = None
     created_at: UtcDatetime
     updated_at: UtcDatetime

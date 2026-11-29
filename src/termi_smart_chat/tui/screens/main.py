@@ -1,7 +1,10 @@
-import asyncio
-from collections.abc import Awaitable
 import os
+import asyncio
+
+from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from loguru import logger
@@ -18,6 +21,7 @@ from termi_smart_chat.ai.reasoning import reasoning_options
 from termi_smart_chat.config.bootstrap import load_raw_config, save_raw_config
 from termi_smart_chat.config.llm_config import MAX_CONTEXT_MESSAGES
 from termi_smart_chat.i18n import t
+from termi_smart_chat.model import constant
 from termi_smart_chat.model.events import (
     AIProgressChanged, BrokerStatusChanged, ContactsChanged, MessageChanged, MessageDeleted, Notice,
     PendingRequestsChanged, PresenceChanged, SessionChanged, TransferChanged, UiEvent,
@@ -31,46 +35,54 @@ from termi_smart_chat.model.user_meta import InviteType, PresenceState, User, Us
 from termi_smart_chat.service.container import Services
 from termi_smart_chat.service.encryption import psk_check_code
 from termi_smart_chat.tui.cjk_compositor import CjkSafeCompositor
-from termi_smart_chat.tui.format import format_size
+from termi_smart_chat.tui.format import clip_text, format_date, format_size
 from termi_smart_chat.tui.screens.dialogs import (
-    AIHistoryDialog, BotPermissionDialog, BrokerPanel, ConfirmDialog, FilePickerDialog, FormDialog, FormField,
+    AIHistoryDialog, BotPermissionDialog, BrokerPanel, ConfirmDialog, Dialog, FilePickerDialog, FormDialog, FormField,
     InviteDialog, NewGroupDialog, PendingDialog, PskDialog, PskVerifyCardDialog, RevealedPskDialog, SelectDialog,
 )
 from termi_smart_chat.tui.screens.setup import ConfigSettingsDialog
 from termi_smart_chat.tui.sidebar_builder import (
     build_bot_entry, build_contact_entry, build_group_entry, should_notify_message, sort_recent_entries,
 )
-from termi_smart_chat.tui.widgets.chat_view import ChatView, Composer, MessageInfo
+from termi_smart_chat.tui.widgets.chat_view import ChatView, Composer, MentionCandidate, MessageInfo, MessageView
 from termi_smart_chat.tui.widgets.header import AppHeader
 from termi_smart_chat.tui.widgets.log_panel import LogPanel
 from termi_smart_chat.tui.widgets.info_panel import InfoPanel, MemberRow
 from termi_smart_chat.tui.widgets.session_list import EntryData, SessionList, badge
 from termi_smart_chat.util.clipboard_image import grab_clipboard_upload
 from termi_smart_chat.util.logging import sanitize
+from termi_smart_chat.util.mentions import (
+    effective_bot_alias, extract_mentions, handle_includes_host, member_handle, normalize_bot_alias,
+)
 from termi_smart_chat.util.open_path import open_url, validate_external_url
 from termi_smart_chat.util.terminal_notify import notify_terminal
 from termi_smart_chat.util.time import utc_now
 from termi_smart_chat.util.topics import bot_uuid, direct_session_uuid, inbox_topic
 
-NARROW_WIDTH = 120
-PAGE = 50
+if TYPE_CHECKING:
+    from termi_smart_chat.tui.app import TermiChatApp
 
 
-class MainScreen(Screen):
+class MainScreen(Screen[None]):
+
+    if TYPE_CHECKING:
+        @property
+        def app(self) -> "TermiChatApp": ...
+
     BINDINGS = [
-        Binding("ctrl+n", "new_chat", show=False, priority=True),
-        Binding("ctrl+shift+n", "new_ai_chat", show=False, priority=True),
-        Binding("ctrl+k", "search", show=False, priority=True),
-        Binding("ctrl+g", "new_group", show=False, priority=True),
-        Binding("ctrl+u", "upload", show=False, priority=True),
-        Binding("alt+v", "paste_image", show=False, priority=True),
-        Binding("ctrl+shift+v", "paste_image", show=False, priority=True),
-        Binding("ctrl+e", "my_invite", show=False, priority=True),
-        Binding("ctrl+r", "requests", show=False, priority=True),
-        Binding("f5", "toggle_sessions", show=False, priority=True),
-        Binding("f7", "toggle_logs", show=False, priority=True),
-        Binding("f6", "toggle_info", show=False, priority=True),
-        Binding("escape", "stop_ai", show=False),
+        Binding(constant.KEY_NEW_CHAT, "new_chat", show=False, priority=True),
+        Binding(constant.KEY_NEW_AI_CHAT, "new_ai_chat", show=False, priority=True),
+        Binding(constant.KEY_SEARCH, "search", show=False, priority=True),
+        Binding(constant.KEY_NEW_GROUP, "new_group", show=False, priority=True),
+        Binding(constant.KEY_UPLOAD, "upload", show=False, priority=True),
+        Binding(constant.KEY_PASTE_IMAGE_ALT, "paste_image", show=False, priority=True),
+        Binding(constant.KEY_PASTE_IMAGE, "paste_image", show=False, priority=True),
+        Binding(constant.KEY_MY_INVITE, "my_invite", show=False, priority=True),
+        Binding(constant.KEY_REQUESTS, "requests", show=False, priority=True),
+        Binding(constant.KEY_TOGGLE_SESSIONS, "toggle_sessions", show=False, priority=True),
+        Binding(constant.KEY_TOGGLE_LOGS, "toggle_logs", show=False, priority=True),
+        Binding(constant.KEY_TOGGLE_INFO, "toggle_info", show=False, priority=True),
+        Binding(constant.KEY_ESCAPE, "stop_ai", show=False),
     ]
 
     def __init__(self, services: Services, bots: BotService | None) -> None:
@@ -80,7 +92,7 @@ class MainScreen(Screen):
         self.bots = bots
         self._ai_phases: dict[int, str] = {}
         self.current: Session | None = None
-        self._limit = PAGE
+        self._limit = constant.MESSAGE_PAGE_SIZE
         self._offline_ack: set[int] = set()
         self._pending_count = 0
         self._lists_scheduled = False
@@ -98,7 +110,7 @@ class MainScreen(Screen):
             yield ChatView(id="chat-view")
             with Horizontal(id="info-region"):
                 with Vertical(id="info-toggle-rail"):
-                    yield Button("▶", id="info-toggle", tooltip=t("info.collapse"))
+                    yield Button(constant.POINT_RIGHT, id="info-toggle", tooltip=t("info.collapse"))
                 yield InfoPanel(id="info-panel")
         if self.app.log_buffer is not None:
             yield LogPanel(self.app.log_buffer, id="log-panel")
@@ -108,17 +120,26 @@ class MainScreen(Screen):
             yield Label(quit_text, id="key-hints-quit", markup=False)
 
     def _hint_items(self) -> list[tuple[str, str]]:
-        if self.app.size.width < 100:
-            items = [("F5", "upgrade.sessions"), ("Ctrl+K", "menu.search"),
-                     ("Ctrl+Q", "menu.quit")]
+        if self.app.size.width < constant.COMPACT_WIDTH:
+            items = [
+                (constant.KEY_LABEL_TOGGLE_SESSIONS, "upgrade.sessions"),
+                (constant.KEY_LABEL_SEARCH, "menu.search"),
+                (constant.KEY_LABEL_QUIT, "menu.quit"),
+            ]
             if self.app.log_buffer is not None:
-                items.insert(2, ("F7", "upgrade.logs"))
+                items.insert(2, (constant.KEY_LABEL_TOGGLE_LOGS, "upgrade.logs"))
             return items
-        items = [("Ctrl+N", "menu.new_chat"), ("Ctrl+K", "menu.search"), ("Ctrl+G", "menu.new_group"),
-                 ("Ctrl+E", "menu.my_invite"), ("Ctrl+R", "menu.requests"), ("Ctrl+Q", "menu.quit")]
-        items.insert(0, ("F5", "upgrade.sessions"))
+        items = [
+            (constant.KEY_LABEL_NEW_CHAT, "menu.new_chat"),
+            (constant.KEY_LABEL_SEARCH, "menu.search"),
+            (constant.KEY_LABEL_NEW_GROUP, "menu.new_group"),
+            (constant.KEY_LABEL_MY_INVITE, "menu.my_invite"),
+            (constant.KEY_LABEL_REQUESTS, "menu.requests"),
+            (constant.KEY_LABEL_QUIT, "menu.quit"),
+        ]
+        items.insert(0, (constant.KEY_LABEL_TOGGLE_SESSIONS, "upgrade.sessions"))
         if self.app.log_buffer is not None:
-            items.insert(-1, ("F7", "upgrade.logs"))
+            items.insert(-1, (constant.KEY_LABEL_TOGGLE_LOGS, "upgrade.logs"))
         return items
 
     def _hint_texts(self) -> tuple[str, str]:
@@ -178,17 +199,17 @@ class MainScreen(Screen):
         self._update_hints()
 
     def _apply_narrow(self, width: int) -> None:
-        compact = width < 100 or width - self.app.left_width < 60
+        compact = width < constant.COMPACT_WIDTH or width - self.app.left_width < constant.MIN_MAIN_WIDTH
         self.set_class(compact, "-compact")
-        self.set_class(self.app.size.height < 30, "-short")
+        self.set_class(self.app.size.height < constant.SHORT_HEIGHT, "-short")
         if self.query(AppHeader):
             self.header.set_compact(compact)
         self._sync_info_toggle()
 
     def _sync_info_toggle(self) -> None:
-        for button in self.query("#info-toggle"):
+        for button in self.query("#info-toggle").results(Button):
             hidden = self.has_class("-info-hidden")
-            button.label = "◀" if hidden else "▶"
+            button.label = constant.POINT_LEFT if hidden else constant.POINT_RIGHT
             button.tooltip = t("info.expand" if hidden else "info.collapse")
 
     def action_toggle_info(self) -> None:
@@ -208,7 +229,8 @@ class MainScreen(Screen):
     def _confirm_read(self) -> None:
         if not self.query(ChatView) or not self.query("#message-list"):
             return
-        if not self.current or self.app.screen is not self or not self.app.app_focus:
+        current = self.current
+        if current is None or self.app.screen is not self or not self.app.app_focus:
             return
         if self.has_class("-sessions-shown"):
             return
@@ -216,10 +238,9 @@ class MainScreen(Screen):
             return
         if not self.chat_view.read_ready or not self.chat_view.at_bottom:
             return
-        from termi_smart_chat.tui.widgets.chat_view import MessageView
         views = list(self.chat_view.query(MessageView))
-        if views and all(v.message.session_id == self.current.id for v in views) and self.s.chat.unread_count(self.current.id):
-            self.s.chat.mark_read(self.current.id, max(v.message.id for v in views))
+        if views and all(v.message.session_id == current.id for v in views) and self.s.chat.unread_count(current.id):
+            self.s.chat.mark_read(current.id, max(v.message.id for v in views))
             self.chat_view.set_new_count(0)
             self._schedule_lists()
 
@@ -247,7 +268,7 @@ class MainScreen(Screen):
             self.add_class("-sessions-shown", "-info-hidden")
         self.session_list.focus_search()
 
-    # ---------------------------------------------------------------- helpers
+    # -------------------------------- helpers -------------------------------- #
 
     def _notify_error(self, e: Exception) -> None:
         if isinstance(e, DomainError):
@@ -256,7 +277,7 @@ class MainScreen(Screen):
             logger.exception("ui action failed: {}", sanitize(e))
             self.app.notify(t("error.unexpected", error=sanitize(e, 120)), severity="error")
 
-    async def _guard(self, coro: Awaitable) -> bool:
+    async def _guard(self, coro: Awaitable[Any]) -> bool:
         try:
             await coro
             return True
@@ -264,7 +285,7 @@ class MainScreen(Screen):
             self._notify_error(e)
             return False
 
-    async def _ask[T](self, screen) -> T | None:
+    async def _ask[T](self, screen: Dialog[T]) -> T | None:
         return await self.app.push_screen_wait(screen)
 
     def _compose_lock(self, session: Session) -> tuple[bool, str]:
@@ -294,7 +315,7 @@ class MainScreen(Screen):
                 return brokers[0].name
             return await self._ask(SelectDialog(t("dialog.choose_broker"), [(f"{b.name} ({b.endpoint})", b.name)
                                                                            for b in brokers]))
-        options = [(t("setup.local_ai_group_option"), "__local_ai__")]
+        options = [(t("setup.local_ai_group_option"), constant.OPTION_LOCAL_AI)]
         options += [(f"{b.name} ({b.endpoint})", b.name) for b in brokers]
         return await self._ask(SelectDialog(t("dialog.choose_broker"), options))
 
@@ -306,10 +327,23 @@ class MainScreen(Screen):
         bot = self.s.ctx.users.get(session.peer_user_id or 0)
         return f"bot:{bot.name if bot else ''}"
 
+    def _group_bot_display(self, session: Session, bot: User) -> str:
+        members = self.s.groups.members(session.id)
+        users_by_id = {u.id: u for u, _ in members}
+        member = next((m for u, m in members if u.id == bot.id), None)
+        handle = effective_bot_alias(bot, member, members, users_by_id) if member is not None else bot.name
+        host = self.s.ctx.users.get(bot.host_user_id or 0)
+        host_name = host.name if host else "?"
+        if handle_includes_host(handle, host_name):
+            return handle
+        return t("chat.bot_via", bot=handle, host=host_name)
+
     def _sender_label_for(self, sender_user_id: int) -> str:
         sender = self.s.ctx.users.get(sender_user_id)
         if sender is None:
             return "?"
+        if sender.type == UserType.BOT and self.current is not None and self.current.type == SessionType.GROUP:
+            return self._group_bot_display(self.current, sender)
         if sender.id == self.s.me.id:
             return f"{sender.name} ({t('app.you')})"
         return sender.display_name
@@ -317,7 +351,10 @@ class MainScreen(Screen):
     def _describe(self, message: Message) -> MessageInfo:
         users = self.s.ctx.users
         sender = users.get(message.sender_user_id)
-        transfer = self.s.ctx.transfers.get_by_message(message.id) if message.type in ("file", "image") else None
+        transfer = (
+            self.s.ctx.transfers.get_by_message(message.id)
+            if message.type in (MessageType.FILE, MessageType.IMAGE) else None
+        )
         reply_sender: str | None = None
         reply_preview: str | None = None
         reply_deleted = False
@@ -333,8 +370,7 @@ class MainScreen(Screen):
         is_bot = sender.type == UserType.BOT
         name = sender.display_name
         if is_bot and self.current is not None and self.current.type == SessionType.GROUP:
-            host = users.get(sender.host_user_id or 0)
-            name = t("chat.bot_via", bot=sender.name, host=host.name if host else "?")
+            name = self._group_bot_display(self.current, sender)
         if sender.id == self.s.me.id:
             name = f"{sender.name} ({t('app.you')})"
         return MessageInfo(name, sender.id == self.s.me.id, is_bot, transfer,
@@ -349,7 +385,7 @@ class MainScreen(Screen):
             return PresenceState.ONLINE
         return self.s.presence.get(user_id).state
 
-    # ---------------------------------------------------------------- lists & current session
+    # -------------------------------- lists & current session -------------------------------- #
 
     def _schedule_lists(self) -> None:
         if not self._lists_scheduled:
@@ -374,7 +410,7 @@ class MainScreen(Screen):
             return
         ctx, me = self.s.ctx, self.s.me
         activities = self.s.chat.session_activity()
-        contacts = []
+        contacts: list[EntryData] = []
         recent: list[EntryData] = []
         seen_direct_ids: set[int] = set()
         for user in self.s.contacts.list_contacts():
@@ -391,15 +427,18 @@ class MainScreen(Screen):
             peer = ctx.users.get(session.peer_user_id)
             if peer is not None:
                 recent.append(build_contact_entry(peer, session, PresenceState.OFFLINE, activities.get(session.id)))
-        groups = []
+        groups: list[EntryData] = []
         for session in ctx.sessions.list_by_type(SessionType.GROUP):
             entry = build_group_entry(session, activities.get(session.id))
             groups.append(entry)
             recent.append(entry)
-        bots = []
+        bots: list[EntryData] = []
         ai_sessions = ctx.sessions.list_by_type(SessionType.AI)
         for b in (self.bots.local_bots() if self.bots else []):
-            sessions = [s for s in ai_sessions if (u := ctx.users.get(s.peer_user_id)) and u.name == b.name]
+            sessions = [
+                s for s in ai_sessions
+                if s.peer_user_id is not None and (u := ctx.users.get(s.peer_user_id)) and u.name == b.name
+            ]
             entry = build_bot_entry(b.name, sessions, activities)
             bots.append(entry)
             recent.append(entry)
@@ -479,7 +518,7 @@ class MainScreen(Screen):
         self._show_ai_progress()
         self.chat_view.clear_composer()
         self.chat_view.clear_reply_target()
-        self._limit = PAGE
+        self._limit = constant.MESSAGE_PAGE_SIZE
         self.session_list.mark_selected(self._key_for(session))
         await self._reload_messages()
         await self._refresh_current()
@@ -496,7 +535,7 @@ class MainScreen(Screen):
 
     @on(ChatView.LoadMore)
     async def _on_load_more(self) -> None:
-        self._limit += PAGE
+        self._limit += constant.MESSAGE_PAGE_SIZE
         await self._reload_messages(keep_position=True)
 
     async def _clear_current_session(self) -> None:
@@ -593,8 +632,22 @@ class MainScreen(Screen):
         self.chat_view.set_header(session.display_name, subtitle, session.announcement)
         self.chat_view.set_readonly(readonly, placeholder)
         self.chat_view.set_file_controls(False, False)
-        self.chat_view.set_mention_candidates([u.name for u, _ in members if u.id != self.s.me.id],
-                                              {u.name: u.display_name for u, _ in members})
+        users_by_id = {u.id: u for u, _ in members}
+        candidates: list[MentionCandidate] = []
+        for u, m in members:
+            if u.id == self.s.me.id:
+                continue
+            handle = member_handle(u, m, members, users_by_id)
+            if m.role == MemberRole.BOT:
+                host = users.get(u.host_user_id or 0)
+                host_name = host.name if host else "?"
+                label = handle if handle_includes_host(handle, host_name) else f"{handle} ({host_name})"
+                search = f"{handle} {u.name} {host_name}".casefold()
+            else:
+                label = u.display_name
+                search = f"{u.name} {u.display_name}".casefold()
+            candidates.append(MentionCandidate(uuid=u.uuid, handle=handle, label=label, search=search))
+        self.chat_view.set_mention_candidates(candidates)
         code, confirmed = self._sync_psk_indicators(session)
         if session.is_local_ai_group:
             self.header.set_e2ee(t("header.local_ai_group"), "ai")
@@ -605,16 +658,23 @@ class MainScreen(Screen):
         else:
             self.header.set_e2ee(t("header.e2ee_group_ok", version=session.key_version, code=code), "group")
         owner = users.get(session.owner_user_id)
-        rows = []
+        rows: list[MemberRow] = []
         for user, member in members:
             detail = ""
             if member.role == MemberRole.BOT:
                 host = users.get(user.host_user_id or 0)
                 perm = member.bot_permission or BotPermission()
-                detail = t("info.via", host=host.name if host else "?")
+                handle = effective_bot_alias(user, member, members, users_by_id)
+                parts = []
+                if handle != user.name:
+                    parts.append(t("info.bot_original", name=user.name))
+                parts.append(t("info.via", host=host.name if host else "?"))
                 if perm.read_history:
-                    detail += f" · {t('info.history_on')}"
-            name = f"{user.name} ({t('app.you')})" if user.id == self.s.me.id else user.display_name
+                    parts.append(t("info.history_on"))
+                detail = f" {constant.SYMBOL_MIDDLE_DOT} ".join(parts)
+                name = handle
+            else:
+                name = f"{user.name} ({t('app.you')})" if user.id == self.s.me.id else user.display_name
             rows.append(MemberRow(
                 user_id=user.id, name=name, role=t(f"info.role_{member.role}"),
                 presence=self._presence_of(user), detail=detail,
@@ -644,7 +704,7 @@ class MainScreen(Screen):
         self.chat_view.set_file_controls(False, False)
         self.chat_view.set_psk_state("none")
         self.chat_view.set_mention_candidates([])
-        self.header.set_e2ee(f"AI · {cfg.model if cfg else name}", "ai")
+        self.header.set_e2ee(f"{constant.TAG_AI} {constant.SYMBOL_MIDDLE_DOT} {cfg.model if cfg else name}", "ai")
         if cfg is not None and self.bots is not None:
             generating = self.bots.is_generating(session.id)
             self.chat_view.set_generating(generating)
@@ -658,7 +718,7 @@ class MainScreen(Screen):
         else:
             await self.info_panel.show_empty()
 
-    # ---------------------------------------------------------------- events from services
+    # -------------------------------- events from services -------------------------------- #
 
     async def handle_event(self, event: UiEvent) -> None:
         match event:
@@ -690,7 +750,7 @@ class MainScreen(Screen):
                         if is_mention:
                             self._notice_mentions.add(m.session_id)
                         if m.session_id not in self._notice_counts:
-                            self.set_timer(2, lambda sid=m.session_id: self._notify_messages(sid))
+                            self.set_timer(2, partial(self._notify_messages, m.session_id))
                         self._notice_counts[m.session_id] = self._notice_counts.get(m.session_id, 0) + 1
             case SessionChanged():
                 self._schedule_lists()
@@ -740,16 +800,17 @@ class MainScreen(Screen):
     async def jump_to_replied_message(self, target_uuid: str) -> None:
         if self.chat_view.highlight_message(target_uuid):
             return
-        if self.current is None:
+        current = self.current
+        if current is None:
             return
         target = self.s.ctx.messages.get_by_uuid(target_uuid)
-        if target is None or target.session_id != self.current.id:
+        if target is None or target.session_id != current.id:
             self.app.notify(t("chat.reply_deleted"), severity="warning")
             return
-        messages = self.s.chat.list_messages_until(self.current.id, target.id, self._limit)
+        messages = self.s.chat.list_messages_until(current.id, target.id, self._limit)
         self._limit = max(self._limit, len(messages))
-        more = len(self.s.chat.list_messages(self.current.id, limit=self._limit + 1)) > self._limit
-        await self.chat_view.load(messages, more, keep_position=False, session_id=self.current.id)
+        more = len(self.s.chat.list_messages(current.id, limit=self._limit + 1)) > self._limit
+        await self.chat_view.load(messages, more, keep_position=False, session_id=current.id)
         self.call_after_refresh(lambda: self.chat_view.highlight_message(target_uuid))
 
     @on(ChatView.MessageAction)
@@ -794,7 +855,9 @@ class MainScreen(Screen):
         if not session.psk_enabled:
             self.app.notify(t("error.psk_required"), severity="warning")
             return
-        summary = "\n".join(f"• {p.name} ({format_size(p.stat().st_size)})" for p in paths if p.is_file())
+        summary = "\n".join(
+            f"{constant.SYMBOL_BULLET} {p.name} ({format_size(p.stat().st_size)})" for p in paths if p.is_file()
+        )
         if not summary:
             return
         if not await self._ask(ConfirmDialog(t("chat.confirm_send_dropped", files=summary))):
@@ -818,10 +881,12 @@ class MainScreen(Screen):
             return
         if session.type == SessionType.DIRECT and not await self._confirm_offline(session):
             return
-        mentions = []
+        mentions: list[str] = []
         if session.type == SessionType.GROUP:
-            mentions = [u.uuid for u, _ in self.s.groups.members(session.id)
-                        if u.id != self.s.me.id and f"@{u.name}" in text]
+            members = self.s.groups.members(session.id)
+            users_by_id = {u.id: u for u, _ in members}
+            explicit = self.query_one(Composer).explicit_mentions
+            mentions = extract_mentions(text, members, users_by_id, exclude_user_id=self.s.me.id, explicit=explicit)
         self.chat_view.clear_composer()
         self.chat_view.clear_reply_target()
         await self._guard(self.s.chat.send_text(session.id, text, mentions, reply_to=reply_to))
@@ -847,9 +912,10 @@ class MainScreen(Screen):
         return False
 
     async def _send_ai(self, session: Session, text: str, *, reply_to: str | None = None) -> None:
-        if self.bots is None:
+        bots = self.bots
+        if bots is None:
             return
-        if self.bots.is_generating(session.id):
+        if bots.is_generating(session.id):
             self.app.notify(t("error.ai_busy"), severity="warning")
             return
         self.chat_view.clear_composer()
@@ -857,26 +923,27 @@ class MainScreen(Screen):
         self.chat_view.set_generating(True)
 
         async def run() -> None:
-            async for _ in self.bots.chat(session.id, text, reply_to=reply_to):
+            async for _ in bots.chat(session.id, text, reply_to=reply_to):
                 pass
 
         self._schedule_current()
         try:
             await self._guard(run())
         finally:
-            if self.current and self.current.id == session.id and self.bots is not None:
-                self.chat_view.set_generating(self.bots.is_generating(session.id))
+            if self.current and self.current.id == session.id:
+                self.chat_view.set_generating(bots.is_generating(session.id))
             self._schedule_current()
 
     async def action_stop_ai(self) -> None:
         if self.chat_view.reply_target is not None:
             self.chat_view.clear_reply_target()
             return
-        if self.bots and self.current and self.current.type == SessionType.AI:
+        bots = self.bots
+        if bots and self.current and self.current.type == SessionType.AI:
             session_id = self.current.id
-            await self.bots.cancel(session_id)
+            await bots.cancel(session_id)
             if self.current and self.current.id == session_id:
-                self.chat_view.set_generating(self.bots.is_generating(session_id))
+                self.chat_view.set_generating(bots.is_generating(session_id))
 
     def _show_ai_progress(self) -> None:
         phase = self._ai_phases.get(self.current.id, "idle") if self.current else "idle"
@@ -885,30 +952,33 @@ class MainScreen(Screen):
 
     @work(group="ai-actions", exclusive=True)
     async def action_new_ai_chat(self) -> None:
+        bots = self.bots
         session = self.current
-        if not self.bots or not session or session.type != SessionType.AI:
+        if bots is None or session is None or session.type != SessionType.AI:
             return
         user = self.s.ctx.users.get(session.peer_user_id or 0)
         if user is None:
             return
-        await self.bots.cancel(session.id)
+        await bots.cancel(session.id)
         try:
-            await self.open_session(self.bots.new_private(user.name))
+            await self.open_session(bots.new_private(user.name))
         except DomainError as exc:
             self._notify_error(exc)
 
     @work(group="ai-actions", exclusive=True)
     async def _ai_history(self) -> None:
-        if not self.bots or not self.current or self.current.type != SessionType.AI:
+        bots = self.bots
+        current = self.current
+        if bots is None or current is None or current.type != SessionType.AI:
             return
-        user = self.s.ctx.users.get(self.current.peer_user_id or 0)
+        user = self.s.ctx.users.get(current.peer_user_id or 0)
         if user is None:
             return
-        from termi_smart_chat.tui.format import clip_text, format_date
-        selected_index, scroll_y = 0, 0.0
+        selected_index: int = 0
+        scroll_y: float = 0.0
         while True:
             options = []
-            for session in self.bots.private_sessions(user.name):
+            for session in bots.private_sessions(user.name):
                 message = self.s.ctx.messages.first_text(session.id)
                 title = session.name if session.name and session.name != user.name else (
                     message.content if message else t("ai.empty_context"))
@@ -928,12 +998,12 @@ class MainScreen(Screen):
                     result = await self._ask(FormDialog(t("ai.rename"),
                         [FormField("title", t("ai.title"), value=selected.name or "")], t("dialog.confirm")))
                     if result is not None:
-                        self.bots.rename_private(selected.id, result["title"])
+                        bots.rename_private(selected.id, result["title"])
                 elif action == "history-delete":
                     if await self._ask(ConfirmDialog(t("ai.delete_confirm", name=selected.name or ""))):
-                        await self.bots.delete_private(selected.id)
+                        await bots.delete_private(selected.id)
                         if self.current and self.current.id == selected.id:
-                            await self.open_session(self.bots.open_private(user.name))
+                            await self.open_session(bots.open_private(user.name))
                 else:
                     await self.open_session(selected)
                     return
@@ -942,11 +1012,12 @@ class MainScreen(Screen):
 
     @work(group="ai-actions", exclusive=True)
     async def _ai_context(self) -> None:
+        bots = self.bots
         session = self.current
-        if not self.bots or not session or session.type != SessionType.AI:
+        if bots is None or session is None or session.type != SessionType.AI:
             return
         try:
-            current_count = self.bots.context_messages(session.id)
+            current_count = bots.context_messages(session.id)
             result = await self._ask(FormDialog(
                 t("ai.context"), [FormField("count", t("ai.context_count"), value=str(current_count))],
                 t("dialog.confirm"), hint=t("ai.context_settings_hint", max_count=MAX_CONTEXT_MESSAGES,
@@ -959,7 +1030,7 @@ class MainScreen(Screen):
                 count = int(raw_count) if raw_count else None
             except ValueError:
                 raise DomainError("ai.invalid_context", max_count=MAX_CONTEXT_MESSAGES) from None
-            self.bots.set_context_messages(session.id, count)
+            bots.set_context_messages(session.id, count)
             if self.current and self.current.id == session.id:
                 await self._refresh_current()
         except DomainError as exc:
@@ -967,29 +1038,30 @@ class MainScreen(Screen):
 
     @work(group="ai-actions", exclusive=True)
     async def _ai_reasoning(self) -> None:
+        bots = self.bots
         session = self.current
-        if not self.bots or not session or session.type != SessionType.AI:
+        if bots is None or session is None or session.type != SessionType.AI:
             return
         user = self.s.ctx.users.get(session.peer_user_id or 0)
-        cfg = self.bots.get_bot(user.name) if user else None
+        cfg = bots.get_bot(user.name) if user else None
         if cfg is None:
             return
         options = [(t("ai.default"), "default")] + [(value, value) for value in reasoning_options(cfg.model, cfg.compatibility)]
         choice = await self._ask(SelectDialog(t("ai.reasoning_title"), options))
         if choice:
             try:
-                self.bots.set_reasoning_effort(session.id, None if choice == "default" else choice)
+                bots.set_reasoning_effort(session.id, None if choice == "default" else choice)
                 if self.current and self.current.id == session.id:
                     await self._refresh_current()
             except DomainError as exc:
                 self._notify_error(exc)
 
-    # ---------------------------------------------------------------- buttons
+    # -------------------------------- buttons -------------------------------- #
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = event.button.id or ""
         event.stop()
-        simple = {
+        simple: dict[str, Callable[[], object]] = {
             "info-toggle": self.action_toggle_info,
             "mqtt-status": self._broker_panel, "requests": self.action_requests, "lang-toggle": self._toggle_lang,
             "user-menu": self._user_menu, "btn-file": self.action_upload, "btn-send": self._send_button,
@@ -1050,7 +1122,7 @@ class MainScreen(Screen):
 
     @work(exclusive=True, group="lang")
     async def _toggle_lang(self) -> None:
-        new = "zh_CN" if i18n.current() == "en_US" else "en_US"
+        new = constant.ZH_CN if i18n.current() == constant.EN_US else constant.EN_US
         i18n.load(new)
         self.s.me.language = new
         self.s.ctx.users.save(self.s.me)
@@ -1106,18 +1178,19 @@ class MainScreen(Screen):
     @work
     async def open_notification_settings(self) -> None:
         choice = await self._ask(SelectDialog(t("setup.notify_mode_label"), [
-            (t("setup.notify_mode_none"), "none"),
-            (t("setup.notify_mode_bell"), "bell"),
-            (t("setup.notify_mode_osc"), "osc"),
-            (t("setup.notify_mode_both"), "both"),
+            (t("setup.notify_mode_none"), constant.NOTIFY_MODE_NONE),
+            (t("setup.notify_mode_bell"), constant.NOTIFY_MODE_BELL),
+            (t("setup.notify_mode_osc"), constant.NOTIFY_MODE_OSC),
+            (t("setup.notify_mode_both"), constant.NOTIFY_MODE_BOTH),
         ]))
-        if not choice:
+        mode = constant.NOTIFICATION_MODES.get(choice) if choice else None
+        if mode is None:
             return
-        self.s.ctx.config.app.notification_mode = choice
+        self.s.ctx.config.app.notification_mode = mode
         try:
             raw = load_raw_config(self.s.ctx.paths.config_file)
             raw.setdefault("app", {})
-            raw["app"]["notification_mode"] = choice
+            raw["app"]["notification_mode"] = mode
             save_raw_config(self.s.ctx.paths.config_file, raw)
             self.app.notify(t("setup.saved_applied"))
         except Exception as exc:  # noqa: BLE001 - config write errors surfaced gracefully
@@ -1146,7 +1219,7 @@ class MainScreen(Screen):
         if session is None:
             return
         if session.type == SessionType.GROUP:
-            options = [
+            options: list[tuple[str, str]] = [
                 (t("list.notify_all"), NotifyMode.ALL),
                 (t("list.notify_mentions"), NotifyMode.MENTIONS),
                 (t("list.notify_mute"), NotifyMode.MUTE),
@@ -1226,7 +1299,10 @@ class MainScreen(Screen):
                 return
             try:
                 left, right = int(values["left"]), int(values["right"])
-                if not 20 <= left <= 60 or not 24 <= right <= 80:
+                if (
+                    not constant.MIN_SIDEBAR_LEFT_WIDTH <= left <= constant.MAX_SIDEBAR_LEFT_WIDTH
+                    or not constant.MIN_SIDEBAR_RIGHT_WIDTH <= right <= constant.MAX_SIDEBAR_RIGHT_WIDTH
+                ):
                     raise ValueError
             except ValueError:
                 self.app.notify(t("upgrade.width_invalid"), severity="error")
@@ -1276,33 +1352,34 @@ class MainScreen(Screen):
         if values is not None:
             try:
                 self.s.contacts.set_remark(user_id, values["remark"])
-                from termi_smart_chat.tui.widgets.chat_view import MessageView
                 for view in self.chat_view.query(MessageView):
                     view.info = self._describe(view.message)
-                    for label in view.query(".message-sender"):
+                    for label in view.query(".message-sender").results(Label):
                         label.update(view.info.sender_name)
                 await self.refresh_lists()
                 await self._refresh_current()
             except DomainError as e:
                 self._notify_error(e)
 
-    # ---------------------------------------------------------------- actions
+    # -------------------------------- actions -------------------------------- #
 
     @work
     async def action_new_chat(self) -> None:
         if self.current and self.current.type == SessionType.AI:
             self.action_new_ai_chat()
             return
-        options = [(f"+ {t('dialog.import')}", "__import__")]
-        options.append((t("upgrade.remark"), "__remark__"))
+        options = [
+            (f"+ {t('dialog.import')}", constant.OPTION_IMPORT),
+            (t("upgrade.remark"), constant.OPTION_REMARK),
+        ]
         options += [(u.display_name, str(u.id)) for u in self.s.contacts.list_contacts()]
         choice = await self._ask(SelectDialog(t("dialog.contacts_title"), options))
         if choice is None:
             return
-        if choice == "__remark__":
+        if choice == constant.OPTION_REMARK:
             self._remark_contact()
             return
-        if choice != "__import__":
+        if choice != constant.OPTION_IMPORT:
             user = self.s.ctx.users.get(int(choice))
             if user is not None:
                 await self.open_session(self.s.chat.get_or_create_direct(user))
@@ -1316,7 +1393,7 @@ class MainScreen(Screen):
             return
         raw = values["source"].strip().strip('"')
         source: str | Path = raw
-        if not raw.startswith("tsc://") and Path(raw).expanduser().is_file():
+        if not raw.startswith(constant.INVITE_URI_SCHEME) and Path(raw).expanduser().is_file():
             source = Path(raw).expanduser()
         try:
             invite = self.s.contacts.parse_invite(source)
@@ -1358,7 +1435,7 @@ class MainScreen(Screen):
             picked = await self._choose_broker(allow_local_ai=True)
             if picked is None:
                 return
-            broker = None if picked == "__local_ai__" else picked
+            broker = None if picked == constant.OPTION_LOCAL_AI else picked
             values = await self._ask(NewGroupDialog(offer_local_ai=False))
             if not values:
                 return
@@ -1432,16 +1509,22 @@ class MainScreen(Screen):
         elif request.type == PendingType.GROUP_JOIN:
             await self._guard(self.s.groups.approve_join(request.request_uuid, approve))
         else:
-            permission = None
+            permission: BotPermission | None = None
+            chosen_alias: str | None = None
             if approve and request.session_id is not None:
                 session = self.s.ctx.sessions.get(request.session_id)
                 host = self.s.ctx.users.get_by_uuid(request.from_uuid)
                 default = BotPermission(allowed_members=[self.s.me.uuid] + ([host.uuid] if host else []))
-                permission = await self._ask(BotPermissionDialog(request.bot_name or "?",
-                                                                 self._member_choices(session), default))
-                if permission is None:
+                suggested = request.bot_alias or (
+                    self.s.groups.suggest_bot_alias(session.id, request.bot_name or "bot", host.id)
+                    if session is not None and host is not None else ""
+                )
+                config_res = await self._ask(BotPermissionDialog(
+                    request.bot_name or "?", self._member_choices(session), default, alias=suggested))
+                if config_res is None:
                     return
-            await self._guard(self.s.groups.approve_bot(request.request_uuid, permission))
+                permission, chosen_alias = config_res.permission, config_res.alias
+            await self._guard(self.s.groups.approve_bot(request.request_uuid, permission, alias=chosen_alias))
         await self.refresh_lists()
 
     def _member_choices(self, session: Session | None) -> list[tuple[str, str]]:
@@ -1468,13 +1551,13 @@ class MainScreen(Screen):
                 if values is None:
                     continue
                 try:
-                    psk = await asyncio.to_thread(self.s.ctx.keystore.reveal_psk, session.uuid, values["password"])
+                    revealed = await asyncio.to_thread(self.s.ctx.keystore.reveal_psk, session.uuid, values["password"])
                     values.clear()
-                    if psk is None:
+                    if revealed is None:
                         self.app.notify(t("error.psk_required"), severity="warning")
                     else:
-                        await self._ask(RevealedPskDialog(psk))
-                        psk = None
+                        await self._ask(RevealedPskDialog(revealed))
+                        del revealed
                 except DomainError as exc:
                     self._notify_error(exc)
                 finally:
@@ -1599,24 +1682,47 @@ class MainScreen(Screen):
 
     @work
     async def _add_bot(self) -> None:
+        bots = self.bots
         session = self.current
-        if session is None or self.bots is None:
+        if session is None or bots is None:
             return
         choice = await self._ask(SelectDialog(t("dialog.choose_bot"), [(b.name, b.name)
-                                                                       for b in self.bots.local_bots()]))
+                                                                       for b in bots.local_bots()]))
         if not choice:
             return
         try:
-            await self.bots.request_join(session.id, choice)
+            suggested = self.s.groups.suggest_bot_alias(session.id, choice, self.s.me.id)
+        except DomainError as e:
+            self._notify_error(e)
+            return
+        if session.owner_user_id != self.s.me.id:
+            values = await self._ask(FormDialog(
+                t("dialog.bot_alias_title", bot=choice),
+                [FormField("alias", t("dialog.bot_alias_label"), value=suggested)],
+                t("dialog.confirm"),
+                t("dialog.bot_alias_hint"),
+            ))
+            if values is None:
+                return
+            try:
+                preferred = normalize_bot_alias(values["alias"]) or suggested
+                await bots.request_join(session.id, choice, preferred_alias=preferred)
+            except DomainError as e:
+                self._notify_error(e)
+            return
+        try:
+            await bots.request_join(session.id, choice)
         except DomainError as e:
             self._notify_error(e)
             return
         bot = self.s.ctx.users.get_by_uuid(bot_uuid(self.s.me.uuid, choice))
-        if bot is not None and session.owner_user_id == self.s.me.id:
+        if bot is not None:
             default = BotPermission(allowed_members=[self.s.me.uuid])
-            permission = await self._ask(BotPermissionDialog(bot.name, self._member_choices(session), default))
-            if permission is not None:
-                await self._guard(self.s.groups.set_bot(session.id, bot.id, permission))
+            config_res = await self._ask(BotPermissionDialog(
+                bot.name, self._member_choices(session), default, alias=suggested))
+            if config_res is not None:
+                await self._guard(self.s.groups.set_bot(
+                    session.id, bot.id, config_res.permission, alias=config_res.alias))
 
     @work
     async def _remove_member(self, user_id: int) -> None:
@@ -1624,7 +1730,8 @@ class MainScreen(Screen):
         user = self.s.ctx.users.get(user_id)
         if session is None or user is None:
             return
-        if await self._ask(ConfirmDialog(t("dialog.remove_confirm", name=user.name))):
+        label = self._group_bot_display(session, user) if user.type == UserType.BOT else user.name
+        if await self._ask(ConfirmDialog(t("dialog.remove_confirm", name=label))):
             await self._guard(self.s.groups.remove(session.id, user_id))
 
     @work
@@ -1632,11 +1739,16 @@ class MainScreen(Screen):
         session = self.current
         if session is None:
             return
-        member = next((m for u, m in self.s.groups.members(session.id) if u.id == user_id), None)
+        members = self.s.groups.members(session.id)
+        users_by_id = {u.id: u for u, _ in members}
+        member = next((m for u, m in members if u.id == user_id), None)
         bot = self.s.ctx.users.get(user_id)
         if member is None or bot is None:
             return
-        permission = await self._ask(BotPermissionDialog(bot.name, self._member_choices(session),
-                                                         member.bot_permission or BotPermission()))
-        if permission is not None:
-            await self._guard(self.s.groups.set_bot(session.id, user_id, permission))
+        current_alias = effective_bot_alias(bot, member, members, users_by_id)
+        config_res = await self._ask(BotPermissionDialog(
+            bot.name, self._member_choices(session), member.bot_permission or BotPermission(), alias=current_alias))
+        if config_res is not None:
+            await self._guard(self.s.groups.set_bot(
+                session.id, user_id, config_res.permission, alias=config_res.alias))
+

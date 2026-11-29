@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import pytest
 from loguru import logger
-from rich.cells import cell_len
 from textual.widgets import Button, Input, Label, OptionList, RichLog, Select, TextArea
 
 from termi_smart_chat import i18n
@@ -46,35 +45,6 @@ def assert_send_not_covered(main):
     assert info.region.right <= main.app.size.width
     assert toggle.region.x >= info.region.x
     assert toggle.region.right <= info.region.right
-
-
-def capture(app, name):
-    """Rasterize actual Textual cells for local visual review, without a GUI."""
-    from PIL import Image, ImageDraw, ImageFont
-    from rich.cells import cell_len
-    folder = Path(__file__).resolve().parents[2] / "output/tui-upgrade"
-    folder.mkdir(parents=True, exist_ok=True)
-    app.save_screenshot(name + ".svg", path=folder)
-    latin_font = Path("C:/Windows/Fonts/consola.ttf")
-    cjk_font = Path("C:/Windows/Fonts/msyh.ttc")
-    if not (latin_font.is_file() and cjk_font.is_file()):
-        return
-    font = ImageFont.truetype(latin_font, 16)
-    cjk = ImageFont.truetype(cjk_font, 16)
-    img = Image.new("RGB", (app.size.width * 10, app.size.height * 22))
-    draw = ImageDraw.Draw(img)
-    for y, strip in enumerate(app.screen._compositor.render_strips()):
-        x = 0
-        for segment in strip:
-            style = segment.style
-            bg = style.bgcolor.get_truecolor() if style and style.bgcolor else (0, 0, 0)
-            fg = style.color.get_truecolor() if style and style.color else (255, 255, 255)
-            width = cell_len(segment.text)
-            draw.rectangle((x * 10, y * 22, (x + width) * 10, (y + 1) * 22), fill=tuple(bg))
-            for char in segment.text:
-                draw.text((x * 10, y * 22), char, font=cjk if ord(char) > 0x3000 else font, fill=tuple(fg))
-                x += cell_len(char)
-    img.save(folder / (name + ".png"))
 
 
 class OfflineApp(TermiChatApp):
@@ -119,7 +89,6 @@ async def test_layout_logs_and_qr(tmp_path, size):
         assert main.query_one(Composer).region.right <= size[0]
         main.action_toggle_logs()
         await pilot.pause()
-        capture(app, f"chat-{size[0]}")
         assert not main.has_class("-info-hidden")
         assert main.info_panel.region.right <= size[0]
         hints = str(main.query_one("#key-hints-main").content)
@@ -144,7 +113,6 @@ async def test_layout_logs_and_qr(tmp_path, size):
         await pilot.pause()
         await pilot.pause()
         area = app.screen.query_one("#invite-text", TextArea)
-        capture(app, f"invite-{size[0]}")
         assert area.text == invite and area.display and not area.has_class("-hidden")
         shown = area.scrollable_content_region.height
         assert 0 < area.wrapped_document.height <= shown
@@ -255,7 +223,6 @@ async def test_social_grouping_width_and_resize(tmp_path):
         bubble = views[3].query_one(".message-bubble")
         assert sender.region.right <= clock.region.x <= sender.region.right + 2
         assert clock.region.right + 8 < bubble.region.right
-        capture(app, "social-160")
         app.left_width, app.right_width = 60, 80
         app.refresh_css(animate=False)
         main._apply_narrow(160)
@@ -378,7 +345,6 @@ async def test_log_controls_and_language_rebuild(tmp_path):
         rendered = "\n".join(line.text for line in log.lines)
         assert "DEBUG" not in rendered and "ERROR" in rendered
         assert "[bold]" in rendered and "secret" not in rendered
-        capture(app, "logs-120")
         await pilot.click("#log-detail")
         await pilot.pause()
         await pilot.press("home", "enter")

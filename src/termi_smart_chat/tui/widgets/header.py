@@ -1,3 +1,4 @@
+# noinspection PyPackageRequirements
 from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
@@ -5,6 +6,7 @@ from textual.containers import Horizontal, HorizontalGroup
 from textual.widgets import Button, Label, Select
 
 from termi_smart_chat.i18n import t
+from termi_smart_chat.model import constant
 from termi_smart_chat.model.broker import BrokerStatus
 
 
@@ -20,7 +22,7 @@ class AppHeader(Horizontal):
         self._compact = False
 
     def compose(self) -> ComposeResult:
-        yield HeaderButton(f"{t('app.title')} ▼", id="user-menu")
+        yield HeaderButton(f"{t('app.title')} {constant.POINT_DOWN}", id="user-menu")
         yield HeaderButton("", id="mqtt-status")
         yield Label(t("header.no_session"), id="e2ee-status")
         yield Label("", id="header-spacer")
@@ -36,7 +38,9 @@ class AppHeader(Horizontal):
     def set_compact(self, compact: bool) -> None:
         self._compact = compact
         if self.query("#user-menu"):
-            self.query_one("#user-menu", Button).label = "▼" if compact else f"{t('app.title')} ▼"
+            self.query_one("#user-menu", Button).label = (
+                constant.POINT_DOWN if compact else f"{t('app.title')} {constant.POINT_DOWN}"
+            )
 
     def on_mount(self) -> None:
         self.watch(self.app, "theme", self._sync_theme, init=False)

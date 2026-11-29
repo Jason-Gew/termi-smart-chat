@@ -103,22 +103,15 @@
 
 ### 源码安装
 
-**方式一：使用 `uv`（推荐）**
-
 ```bash
+# 直接通过 Git HTTPS 地址安装
+uv tool install git+https://github.com/Jason-Gew/termi-smart-chat.git
+# 或：python -m pip install git+https://github.com/Jason-Gew/termi-smart-chat.git
+
+# 或通过 HTTPS 克隆到本地（便于开发与运行单元测试）
 git clone https://github.com/Jason-Gew/termi-smart-chat.git
 cd termi-smart-chat
 uv sync
-```
-
-**方式二：使用 `pip`**
-
-```bash
-git clone https://github.com/Jason-Gew/termi-smart-chat.git
-cd termi-smart-chat
-python -m pip install -e .
-# 如需运行单元测试，可同时安装开发依赖：
-python -m pip install --group dev -e .
 ```
 
 ## 快速上手
@@ -141,7 +134,7 @@ flowchart LR
     D2 --> E
     B -- 否 --> F["解锁本机加密密钥库"]
     E --> F
-    F --> G["进入聊天界面"]
+    F --> G["开始"]
 ```
 
 常用命令行参数：
@@ -151,6 +144,9 @@ uv run termi-smart-chat --setup            # 重新打开交互式配置向导
 uv run termi-smart-chat --log              # 开启应用内实时运行日志面板（F7 展开/收起）
 uv run termi-smart-chat --home ./tsc-bob   # 指定独立数据目录，便于本机双开联调
 ```
+
+> [!WARNING]
+> **测试用公共 MQTT Broker**：如需快速体验加密聊天，可选用 [EMQX 公共 MQTT 5 Broker](https://www.emqx.com/en/mqtt/public-mqtt5-broker) 或 [FreeMQTT](https://freemqtt.com) 进行测试。公共 Broker 无访问控制，**仅限测试使用，请注意安全性**（切勿传输真实或敏感信息；日常使用请部署私有 TLS Broker）。
 
 > 完整配置示例（多 Broker、自定义 CA、多模型配置）见 [config/config.example.yaml](config/config.example.yaml)。`config/config.yaml` 包含 Broker 密码与 API Key，切勿提交到仓库。
 
@@ -216,17 +212,12 @@ web_search:
 
 ## 单元测试
 
-GitHub Actions 会在 **Linux、macOS、Windows** 三个平台的 Python 3.14 环境下持续运行基础与 AI 离线测试：
-
 ```bash
-# 运行基础与 AI 离线测试（与 CI / `make test` 范围一致）
+# 基础与 AI 离线测试（与 CI 一致）
 uv run pytest tests/unit tests/ai -m "not network"
 
-# 运行全部离线测试（含 Textual TUI 交互测试）
+# 全部离线测试（含 TUI 交互测试）
 uv run pytest -m "not network"
-
-# 运行完整测试套件（含公共 EMQX Broker 联网联调测试）
-uv run pytest
 ```
 
 ## 支持与反馈

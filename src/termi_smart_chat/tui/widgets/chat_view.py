@@ -17,15 +17,24 @@ from textual.widgets import Button, Label, Markdown, ProgressBar, Static, TextAr
 from textual.widgets._markdown import MarkdownFence
 
 from termi_smart_chat.i18n import t
+from termi_smart_chat.model import constant
 from termi_smart_chat.model.file_transfer import FileTransfer, TransferStatus
 from termi_smart_chat.model.message import Message, MessageStatus, MessageType
 from termi_smart_chat.tui.format import clean_text, clip_text, format_date, format_size, format_time, system_text
 from termi_smart_chat.tui.widgets.file_name import FileName
 from termi_smart_chat.util.clipboard_image import parse_dropped_paths
 
-MENTION_RE = re.compile(r"@([^\s@]*)$")
+MENTION_RE = re.compile(r"(?:^|(?<=\s))@([^\s@]*)$")
 
 GROUP_GAP = timedelta(minutes=1)
+
+
+@dataclass(frozen=True)
+class MentionCandidate:
+    uuid: str
+    handle: str
+    label: str
+    search: str = ""
 
 
 class CopyableMarkdownFence(MarkdownFence):
@@ -73,7 +82,7 @@ Describer = Callable[[Message], MessageInfo]
 class AIProgress(Label):
     """A single-line indicator; its timer never touches the message viewport."""
 
-    FRAMES = ("|", "/", "-", "\\")
+    FRAMES = constant.AI_SPINNER_FRAMES
 
     def __init__(self, **kwargs) -> None:
         super().__init__("", markup=False, **kwargs)
@@ -119,11 +128,17 @@ class Composer(TextArea):
             super().__init__()
             self.paths = paths
 
+    class MentionStateChanged(TMessage):
+        pass
+
     def __init__(self, **kwargs) -> None:
         super().__init__(soft_wrap=True, show_line_numbers=False, highlight_cursor_line=False, **kwargs)
-        self.candidates: list[str] = []
-        self.suggestions: list[str] = []
-        self.candidate_labels: dict[str, str] = {}
+        self.candidates: list[MentionCandidate] = []
+        self.suggestions: list[MentionCandidate] = []
+        self.selected_index: int = 0
+        self.explicit_mentions: dict[str, str] = {}
+        self._cycle_state: tuple[int, int, int, list[MentionCandidate], int] | None = None
+        self._applying_completion: bool = False
         self.allow_file_drop: bool = False
 
     def on_paste(self, event: events.Paste) -> None:
@@ -135,47 +150,155 @@ class Composer(TextArea):
             event.prevent_default()
             self.post_message(self.FilesDropped(dropped))
 
+    def clear_mentions_state(self) -> None:
+        self.suggestions = []
+        self.selected_index = 0
+        self._cycle_state = None
+        self.explicit_mentions.clear()
+
+    def _cycle_active(self) -> bool:
+        if self._cycle_state is None:
+            return False
+        row, _start_col, end_col, items, _idx = self._cycle_state
+        return bool(items) and self.cursor_location == (row, end_col)
+
     async def _on_key(self, event: events.Key) -> None:
-        if event.key == "enter":
+        if event.key == constant.KEY_ESCAPE and (self.suggestions or self._cycle_state is not None):
             event.stop()
             event.prevent_default()
+            self.suggestions = []
+            self.selected_index = 0
+            self._cycle_state = None
+            self.post_message(self.MentionStateChanged())
+            return
+        if event.key in (constant.KEY_UP, constant.KEY_DOWN) and self.suggestions:
+            event.stop()
+            event.prevent_default()
+            delta = -1 if event.key == constant.KEY_UP else 1
+            if self._cycle_active():
+                self._cycle_step(delta)
+            else:
+                self.selected_index = (self.selected_index + delta) % len(self.suggestions)
+                self._cycle_state = None
+                self.post_message(self.MentionStateChanged())
+            return
+        if event.key in (constant.KEY_TAB, constant.KEY_SHIFT_TAB):
+            delta = -1 if event.key == constant.KEY_SHIFT_TAB else 1
+            if self._cycle_active():
+                event.stop()
+                event.prevent_default()
+                self._cycle_step(delta)
+                return
+            if self.suggestions:
+                event.stop()
+                event.prevent_default()
+                self._complete_selected(enable_cycle=len(self.suggestions) > 1)
+                return
+        if event.key == constant.KEY_ENTER:
+            event.stop()
+            event.prevent_default()
+            if self.suggestions and not self._cycle_active():
+                self._complete_selected(enable_cycle=False)
+                return
+            self._cycle_state = None
+            self.suggestions = []
+            self.selected_index = 0
             if not self.read_only and self.text.strip():
                 self.post_message(self.Submitted(self.text))
             return
-        if event.key in ("shift+enter", "ctrl+j"):
+        if event.key in (constant.KEY_SHIFT_ENTER, constant.KEY_NEWLINE_ALT):
             event.stop()
             event.prevent_default()
+            self._cycle_state = None
             self.insert("\n")
             return
-        if event.key == "tab" and self.suggestions:
-            event.stop()
-            event.prevent_default()
-            self._complete(self.suggestions[0])
-            return
+        if self._cycle_state is not None:
+            self._cycle_state = None
+            self.suggestions = []
+            self.selected_index = 0
+            self.post_message(self.MentionStateChanged())
         await super()._on_key(event)
 
     def _before_cursor(self) -> str:
         row, col = self.cursor_location
         return self.document.get_line(row)[:col]
 
-    def update_suggestions(self) -> list[str]:
+    def update_suggestions(self) -> list[MentionCandidate]:
+        if self._applying_completion:
+            return self.suggestions
+        self._cycle_state = None
         match = MENTION_RE.search(self._before_cursor())
         if not match or not self.candidates:
             self.suggestions = []
+            self.selected_index = 0
         else:
-            needle = match.group(1).lower()
-            self.suggestions = [c for c in self.candidates if c.lower().startswith(needle)
-                                or self.candidate_labels.get(c, c).lower().startswith(needle)][:5]
+            needle = match.group(1).casefold()
+            if not needle:
+                matched = list(self.candidates)
+            else:
+                starts = [
+                    c for c in self.candidates
+                    if c.handle.casefold().startswith(needle) or c.label.casefold().startswith(needle)
+                ]
+                seen = {c.uuid for c in starts}
+                contains = [
+                    c for c in self.candidates
+                    if c.uuid not in seen
+                    and (needle in c.handle.casefold() or needle in c.label.casefold()
+                         or (c.search and needle in c.search))
+                ]
+                matched = starts + contains
+            self.suggestions = matched[:6]
+            if self.selected_index >= len(self.suggestions):
+                self.selected_index = 0
         return self.suggestions
 
-    def _complete(self, name: str) -> None:
+    def _complete_selected(self, *, enable_cycle: bool) -> None:
         match = MENTION_RE.search(self._before_cursor())
-        if not match:
+        if not match or not self.suggestions:
             return
+        items = list(self.suggestions)
+        idx = min(self.selected_index, len(items) - 1)
+        chosen = items[idx]
         row, col = self.cursor_location
-        start = (row, col - len(match.group(1)))
-        self.replace(f"{name} ", start, (row, col))
-        self.suggestions = []
+        start_col = col - len(match.group(1))
+        inserted = f"{chosen.handle} "
+        self._applying_completion = True
+        try:
+            self.replace(inserted, (row, start_col), (row, col))
+        finally:
+            self._applying_completion = False
+        self.explicit_mentions[chosen.handle] = chosen.uuid
+        if enable_cycle and len(items) > 1:
+            self._cycle_state = (row, start_col, start_col + len(inserted), items, idx)
+            self.suggestions = items
+            self.selected_index = idx
+        else:
+            self._cycle_state = None
+            self.suggestions = []
+            self.selected_index = 0
+        self.post_message(self.MentionStateChanged())
+
+    def _cycle_step(self, delta: int) -> None:
+        if self._cycle_state is None:
+            return
+        row, start_col, end_col, items, idx = self._cycle_state
+        prev = items[idx]
+        next_idx = (idx + delta) % len(items)
+        chosen = items[next_idx]
+        inserted = f"{chosen.handle} "
+        self._applying_completion = True
+        try:
+            self.replace(inserted, (row, start_col), (row, end_col))
+        finally:
+            self._applying_completion = False
+        if f"@{prev.handle}" not in self.text:
+            self.explicit_mentions.pop(prev.handle, None)
+        self.explicit_mentions[chosen.handle] = chosen.uuid
+        self._cycle_state = (row, start_col, start_col + len(inserted), items, next_idx)
+        self.suggestions = items
+        self.selected_index = next_idx
+        self.post_message(self.MentionStateChanged())
 
 
 class FileCard(Vertical):
@@ -186,7 +309,7 @@ class FileCard(Vertical):
         self._transfer = transfer
 
     def compose(self) -> ComposeResult:
-        icon = "[IMG]" if self._message.type == MessageType.IMAGE else "[File]"
+        icon = constant.BADGE_IMAGE if self._message.type == MessageType.IMAGE else constant.BADGE_FILE
         with Horizontal(classes="file-summary"):
             yield Label(icon, classes="file-icon")
             yield FileName(self._message.content, classes="file-name")
@@ -295,7 +418,7 @@ class MessageView(HorizontalGroup):
 
     def quote_label(self) -> str:
         if self.info.reply_deleted or not self.info.reply_preview:
-            return f"↩ {t('chat.reply_deleted')}"
+            return f"{constant.SYMBOL_REPLY} {t('chat.reply_deleted')}"
         return t("chat.reply_quote", name=self.info.reply_sender or "?",
                  preview=clip_text(self.info.reply_preview, 44))
 
@@ -448,11 +571,11 @@ class ChatView(Vertical):
                 yield Button(t("chat.psk_quick_gen"), id="btn-psk-quick-gen", variant="primary")
                 yield Button(t("chat.psk_quick_set"), id="btn-psk-quick-set")
         yield Button(t("upgrade.new_content"), id="jump-latest", classes="-hidden")
-        yield Label("", id="mention-bar", classes="-hidden")
+        yield Label("", id="mention-bar", classes="-hidden", markup=False)
         yield AIProgress(id="ai-progress", classes="-hidden")
         with Horizontal(id="reply-bar", classes="-hidden"):
             yield Label("", id="reply-bar-text", markup=False)
-            yield Button("×", id="reply-cancel")
+            yield Button(constant.SYMBOL_CLOSE, id="reply-cancel")
         with Horizontal(id="composer-row"):
             yield Button(t("chat.file"), id="btn-file")
             yield Composer(id="composer", placeholder=t("chat.placeholder"))
@@ -550,7 +673,8 @@ class ChatView(Vertical):
     @property
     def at_bottom(self) -> bool:
         scroll = self.query_one("#message-list", VerticalScroll)
-        return scroll.scroll_y >= scroll.max_scroll_y - 1
+        scroll_y = scroll.scroll_y
+        return isinstance(scroll_y, (int, float)) and scroll_y >= scroll.max_scroll_y - 1
 
     def set_ai_phase(self, phase: str) -> None:
         self.query_one(AIProgress).set_phase(phase)
@@ -608,17 +732,34 @@ class ChatView(Vertical):
             send.label = t("chat.send")
             send.variant = "primary"
 
-    def set_mention_candidates(self, names: list[str], labels: dict[str, str] | None = None) -> None:
+    def set_mention_candidates(self, candidates: list[MentionCandidate]) -> None:
         composer = self.query_one(Composer)
-        composer.candidates = names
-        composer.candidate_labels = labels or {}
-        self._update_mention_bar([])
+        composer.candidates = candidates
+        composer.suggestions = []
+        composer.selected_index = 0
+        composer._cycle_state = None
+        self._update_mention_bar()
 
-    def _update_mention_bar(self, names: list[str]) -> None:
+    def _update_mention_bar(self) -> None:
+        composer = self.query_one(Composer)
         bar = self.query_one("#mention-bar", Label)
-        labels = self.query_one(Composer).candidate_labels
-        bar.update(t("chat.mention_hint", names="  ".join(f"@{labels.get(n, n)}" for n in names)) if names else "")
-        bar.set_class(not names, "-hidden")
+        items = composer.suggestions
+        if not items:
+            bar.update("")
+            bar.add_class("-hidden")
+            return
+        idx = min(composer.selected_index, len(items) - 1)
+        rendered = [
+            f"[{constant.POINT_RIGHT_SMALL} @{c.label}]" if i == idx else f"@{c.label}"
+            for i, c in enumerate(items)
+        ]
+        bar.update(t("chat.mention_hint", names="  ".join(rendered)))
+        bar.remove_class("-hidden")
+
+    @on(Composer.MentionStateChanged)
+    def _on_mention_state_changed(self, event: Composer.MentionStateChanged) -> None:
+        event.stop()
+        self._update_mention_bar()
 
     @on(TextArea.Changed, "#composer")
     def _on_composer_changed(self, event: TextArea.Changed) -> None:
@@ -627,12 +768,14 @@ class ChatView(Vertical):
         row = self.query_one("#composer-row")
         for height in range(3, 7):
             row.set_class(height == lines, f"-height-{height}")
-        self._update_mention_bar(composer.update_suggestions())
+        composer.update_suggestions()
+        self._update_mention_bar()
 
     def clear_composer(self) -> None:
         composer = self.query_one(Composer)
         composer.clear()
-        self._update_mention_bar([])
+        composer.clear_mentions_state()
+        self._update_mention_bar()
 
     def focus_composer(self) -> None:
         self.query_one(Composer).focus()

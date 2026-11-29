@@ -91,6 +91,7 @@ CREATE TABLE session_member (
                     REFERENCES app_user(id),
     role            TEXT    NOT NULL,                       -- owner / member / bot
     status          TEXT    NOT NULL,                       -- 正式成员为 active；pending 请求保存在文件 WAL，不入本表
+    alias           TEXT,                                   -- 仅 bot 行，群内唯一别名（如 deepseek-flash~bob#1024）
     bot_permission  TEXT,                                   -- 仅 bot 行，JSON：
                                                             --   {"read_history": false, "allowed_members": ["<uuid>"]}
     created_at      TEXT    NOT NULL

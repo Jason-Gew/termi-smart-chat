@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class SearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
     query: str = Field(min_length=1, max_length=2000)
     timeout_seconds: float = Field(default=20, gt=0)
     max_results: int = Field(default=5, ge=1, le=20)

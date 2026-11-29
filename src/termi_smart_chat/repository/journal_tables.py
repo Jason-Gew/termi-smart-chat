@@ -1,13 +1,14 @@
 """接收 WAL 的表。独立于 chat.db，不进入业务库的 MetaData。"""
 
-from functools import partial
 from pathlib import Path
 
 from sqlalchemy import BLOB, TEXT, Column, Index, Integer, MetaData, Table, create_engine, event
 from sqlalchemy.engine import Engine
 
-from termi_smart_chat.repository.migrations import initialize_schema, upgrade_v1
+from termi_smart_chat.repository.migrations import initialize_schema
 from termi_smart_chat.repository.tables import BoolIntType, UtcDateTimeType
+
+JOURNAL_SCHEMA_VERSION = 1
 
 metadata = MetaData()
 
@@ -45,5 +46,11 @@ def create_journal_engine(db_file: Path) -> Engine:
         cur.execute("PRAGMA busy_timeout=5000")
         cur.close()
 
-    initialize_schema(engine, db_file, metadata, (partial(upgrade_v1, metadata=metadata),))
+    initialize_schema(
+        engine,
+        db_file,
+        metadata,
+        version=JOURNAL_SCHEMA_VERSION,
+        required_tables=("receive_journal",),
+    )
     return engine

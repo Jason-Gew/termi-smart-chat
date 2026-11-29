@@ -4,12 +4,13 @@ from datetime import timedelta
 from loguru import logger
 
 from termi_smart_chat.config.app_config import AppConfig
-from termi_smart_chat.model.events import Notice, SessionChanged
+from termi_smart_chat.model.events import Notice, PendingRequestsChanged, SessionChanged
 from termi_smart_chat.model.exception import DomainError, InviteError
 from termi_smart_chat.model.journal import JournalState, JournalStateType, PendingRequest, PendingType
 from termi_smart_chat.model.message import (
-    AnnouncementPayload, BotJoinRequestPayload, BotLeavePayload, EmptyPayload, EnvelopeType, GroupInvitePayload,
-    GroupJoinRequestPayload, GroupKeyPayload, GroupRemovedPayload, GroupUpdatePayload,
+    AnnouncementPayload, BotAliasProposePayload, BotAliasSyncPayload, BotJoinRequestPayload, BotLeavePayload,
+    EmptyPayload, EnvelopeType, GroupInvitePayload, GroupJoinRequestPayload, GroupKeyPayload, GroupRemovedPayload,
+    GroupUpdatePayload,
 )
 from termi_smart_chat.model.sessions import (
     MAX_GROUP_MEMBERS, BotPermission, GroupMemberInfo, GroupState, MemberRole, MemberStatus, Session, SessionMember,
@@ -24,6 +25,7 @@ from termi_smart_chat.service.base import (
 from termi_smart_chat.service.contact_service import encode_invite, invite_signing_bytes, upsert_user_from_invite
 from termi_smart_chat.util.id_generator import Snowflake, new_uuid4
 from termi_smart_chat.util.logging import sanitize
+from termi_smart_chat.util.mentions import default_bot_alias, effective_bot_alias, member_handle, normalize_bot_alias
 from termi_smart_chat.util.time import utc_now
 from termi_smart_chat.util.topics import bot_uuid, group_topic, inbox_topic
 
@@ -58,6 +60,10 @@ class MqttGroupService(GroupService, EnvelopeHandler):
         self._presence = presence
         self._sink = sink
         self._ids = ids
+        # (group_uuid, sender_uuid, bot_uuid) -> preferred_alias
+        self._proposed_aliases: dict[tuple[str, str, str], str] = {}
+        # group_uuid -> (sender_uuid, state_version, aliases)
+        self._pending_alias_sync: dict[str, tuple[str, int, dict[str, str | None]]] = {}
 
     # ---------------------------------------------------------------- helpers
 
@@ -92,6 +98,70 @@ class MqttGroupService(GroupService, EnvelopeHandler):
             if user is not None:
                 result.append((user, member))
         return result
+
+    def suggest_bot_alias(self, session_id: int, bot_name: str, host_user_id: int, *,
+                          exclude_bot_user_id: int | None = None) -> str:
+        self._require_group(session_id)
+        host = self._users.get(host_user_id)
+        if host is None:
+            raise DomainError("error.member_not_found")
+        member_pairs = self.members(session_id)
+        users_by_id = {u.id: u for u, _ in member_pairs}
+        users_by_id.setdefault(host.id, host)
+        return default_bot_alias(bot_name, host, member_pairs, exclude_bot_user_id=exclude_bot_user_id,
+                                 users_by_id=users_by_id)
+
+    def _bot_aliases(self, session_id: int) -> dict[str, str | None]:
+        return {
+            user.uuid: member.alias
+            for user, member in self.members(session_id)
+            if member.role == MemberRole.BOT
+        }
+
+    async def _publish_bot_aliases(self, session: Session) -> None:
+        if session.is_local_ai_group:
+            return
+        aliases = self._bot_aliases(session.id)
+        if not aliases:
+            return
+        await self._messenger.send_group(
+            session,
+            EnvelopeType.BOT_ALIAS_SYNC,
+            BotAliasSyncPayload(group_uuid=session.uuid, state_version=session.state_version, aliases=aliases),
+        )
+
+    def _apply_bot_aliases(self, session: Session, aliases: dict[str, str | None]) -> bool:
+        members = self._sessions.list_members(session.id)
+        changed = False
+        for member in members:
+            if member.role != MemberRole.BOT:
+                continue
+            user = self._users.get(member.user_id)
+            if user is None or user.uuid not in aliases:
+                continue
+            try:
+                clean = normalize_bot_alias(aliases[user.uuid])
+            except DomainError:
+                logger.warning("ignore invalid bot alias in sync for {}", user.uuid)
+                continue
+            if member.alias != clean:
+                member.alias = clean
+                changed = True
+        if changed:
+            self._sessions.replace_members(session.id, members)
+        return changed
+
+    def _consume_pending_alias_sync(self, session: Session, owner_uuid: str) -> None:
+        pending = self._pending_alias_sync.get(session.uuid)
+        if pending is None:
+            return
+        sender_uuid, version, aliases = pending
+        if sender_uuid != owner_uuid or version < session.state_version:
+            self._pending_alias_sync.pop(session.uuid, None)
+            return
+        if version == session.state_version:
+            self._pending_alias_sync.pop(session.uuid, None)
+            self._apply_bot_aliases(session, aliases)
 
     def _new_member(self, session: Session, user: User, role: MemberRole,
                     permission: BotPermission | None = None) -> SessionMember:
@@ -320,6 +390,13 @@ class MqttGroupService(GroupService, EnvelopeHandler):
         self._sessions.save(session)
         await self._messenger.send_direct(user, EnvelopeType.GROUP_INVITE, GroupInvitePayload(
             state=self._state(session), key_version=session.key_version, group_key=key))
+        aliases = self._bot_aliases(session.id)
+        if any(v is not None for v in aliases.values()):
+            try:
+                await self._messenger.send_direct(user, EnvelopeType.BOT_ALIAS_SYNC, BotAliasSyncPayload(
+                    group_uuid=session.uuid, state_version=session.state_version, aliases=aliases))
+            except DomainError as e:
+                logger.warning("send bot aliases to new member failed: {}", e.error_code)
         await self._send_keys(session, key, old_humans)
         await self._publish_state(session)
         await self._republish_announcement(session)
@@ -401,36 +478,61 @@ class MqttGroupService(GroupService, EnvelopeHandler):
                                       content=content)
         self._sink.emit(SessionChanged(session_id=session.id))
 
-    async def set_bot(self, session_id: int, bot_user_id: int, permission: BotPermission | None) -> None:
+    async def set_bot(self, session_id: int, bot_user_id: int, permission: BotPermission | None, *,
+                      alias: str | None = None) -> None:
         session = self._require_group(session_id)
         self._require_owner(session)
         bot = self._users.get(bot_user_id)
         if bot is None or bot.type != UserType.BOT:
             raise DomainError("error.bot_not_found")
         members = self._sessions.list_members(session.id)
+        member_pairs = self.members(session.id)
+        users_by_id = {u.id: u for u, _ in member_pairs}
         current = next((m for m in members if m.user_id == bot.id), None)
+        display_name = bot.name
         if permission is None:
             if current is None:
                 return
+            display_name = effective_bot_alias(bot, current, member_pairs, users_by_id)
             members = [m for m in members if m.user_id != bot.id]
             key = "system.bot_removed"
         else:
+            clean_alias = normalize_bot_alias(alias)
+            if clean_alias is None:
+                if current is not None and current.alias:
+                    clean_alias = current.alias
+                else:
+                    clean_alias = self.suggest_bot_alias(session.id, bot.name, bot.host_user_id or 0,
+                                                         exclude_bot_user_id=bot.id)
+            other_handles = {
+                member_handle(u, m, member_pairs, users_by_id).casefold()
+                for u, m in member_pairs
+                if u.id != bot.id
+            }
+            if clean_alias.casefold() in other_handles:
+                raise DomainError("error.bot_alias_conflict", alias=clean_alias)
+            display_name = clean_alias
             if current is None:
                 if len(members) >= MAX_GROUP_MEMBERS:
                     raise DomainError("error.group_full", max=MAX_GROUP_MEMBERS)
                 if not any(m.user_id == bot.host_user_id for m in members):
                     raise DomainError("error.member_not_found")
-                members.append(self._new_member(session, bot, MemberRole.BOT, permission))
+                new_member = self._new_member(session, bot, MemberRole.BOT, permission)
+                new_member.alias = clean_alias
+                members.append(new_member)
                 key = "system.bot_added"
             else:
                 current.bot_permission = permission
+                current.alias = clean_alias
                 key = "system.bot_updated"
         self._sessions.replace_members(session.id, members)
         session.state_version += 1
         self._sessions.save(session)
         if not session.is_local_ai_group:
             await self._publish_state(session)
-        self._chat.add_system_message(session.id, key, name=bot.name)
+            if permission is not None:
+                await self._publish_bot_aliases(session)
+        self._chat.add_system_message(session.id, key, name=display_name)
         self._sink.emit(SessionChanged(session_id=session.id))
 
     # ---------------------------------------------------------------- member operations
@@ -449,17 +551,21 @@ class MqttGroupService(GroupService, EnvelopeHandler):
             group_uuid=invite.group_uuid, invite=self._contacts.my_invite(cfg.name)), with_sender_keys=True)
         self._sink.emit(Notice(key="notice.join_requested", params={"name": invite.group_name or "-"}))
 
-    async def request_bot_join(self, session_id: int, bot_name: str) -> User:
+    async def request_bot_join(self, session_id: int, bot_name: str, *, preferred_alias: str | None = None) -> User:
         session = self._require_group(session_id)
         if session.status != SessionStatus.ACTIVE:
             raise DomainError("error.session_inactive")
         if not any(b.name == bot_name for b in self._config.ai.bots):
             raise DomainError("error.bot_not_found")
+        preferred = normalize_bot_alias(preferred_alias)
         bot = self._ensure_bot(self._me, bot_name)
         if session.owner_user_id != self._me.id:
             await self._messenger.send_group(session, EnvelopeType.BOT_JOIN_REQUEST,
                                              BotJoinRequestPayload(bot_uuid=bot.uuid, bot_name=bot_name))
-            self._sink.emit(Notice(key="notice.bot_requested", params={"name": bot_name}))
+            if preferred is not None:
+                await self._messenger.send_group(session, EnvelopeType.BOT_ALIAS_PROPOSE,
+                                                 BotAliasProposePayload(bot_uuid=bot.uuid, preferred_alias=preferred))
+            self._sink.emit(Notice(key="notice.bot_requested", params={"name": preferred or bot_name}))
         return bot
 
     async def leave_bot(self, session_id: int, bot_user_id: int) -> None:
@@ -503,24 +609,32 @@ class MqttGroupService(GroupService, EnvelopeHandler):
                                        session.broker or "", UserType.PEER)
         await self._add_member(session, user)
 
-    async def approve_bot(self, request_uuid: str, permission: BotPermission | None) -> None:
+    async def approve_bot(self, request_uuid: str, permission: BotPermission | None, *,
+                          alias: str | None = None) -> None:
         item = self._chat.get_pending(request_uuid)
         if item is None or item[0].type != PendingType.BOT_JOIN:
             raise DomainError("error.request_not_found")
-        _, ctx = item
+        req, ctx = item
         if permission is None:
+            if ctx.session is not None and req.bot_uuid:
+                self._proposed_aliases.pop((ctx.session.uuid, req.from_uuid, req.bot_uuid), None)
             await self._chat.resolve_pending(request_uuid, _rejected("user_rejected"))
             return
+        chosen = normalize_bot_alias(alias if alias is not None else req.bot_alias)
         await self._chat.resolve_pending(request_uuid, JournalState(
-            type=JournalStateType.DECISION, request_uuid=request_uuid, approved=True, bot_permission=permission))
-        await self._execute_bot(ctx, permission)
+            type=JournalStateType.DECISION, request_uuid=request_uuid, approved=True, bot_permission=permission,
+            bot_alias=chosen))
+        await self._execute_bot(ctx, permission, chosen)
+        if ctx.session is not None and req.bot_uuid:
+            self._proposed_aliases.pop((ctx.session.uuid, req.from_uuid, req.bot_uuid), None)
         await self._chat.resolve_pending(request_uuid, _done())
 
-    async def _execute_bot(self, ctx: InboundContext, permission: BotPermission) -> None:
+    async def _execute_bot(self, ctx: InboundContext, permission: BotPermission,
+                           alias: str | None = None) -> None:
         payload: BotJoinRequestPayload = ctx.payload  # type: ignore[assignment]
         assert ctx.sender is not None and ctx.session is not None
         bot = self._ensure_bot(ctx.sender, payload.bot_name)
-        await self.set_bot(ctx.session.id, bot.id, permission)
+        await self.set_bot(ctx.session.id, bot.id, permission, alias=alias)
 
     # ---------------------------------------------------------------- inbound
 
@@ -528,7 +642,8 @@ class MqttGroupService(GroupService, EnvelopeHandler):
         return frozenset({
             EnvelopeType.GROUP_INVITE, EnvelopeType.GROUP_KEY, EnvelopeType.GROUP_REMOVED,
             EnvelopeType.GROUP_JOIN_REQUEST, EnvelopeType.GROUP_UPDATE, EnvelopeType.GROUP_LEAVE,
-            EnvelopeType.BOT_JOIN_REQUEST, EnvelopeType.BOT_LEAVE, EnvelopeType.ANNOUNCEMENT,
+            EnvelopeType.BOT_JOIN_REQUEST, EnvelopeType.BOT_LEAVE,
+            EnvelopeType.BOT_ALIAS_SYNC, EnvelopeType.BOT_ALIAS_PROPOSE, EnvelopeType.ANNOUNCEMENT,
         })
 
     async def handle(self, ctx: InboundContext) -> JournalState:
@@ -551,6 +666,10 @@ class MqttGroupService(GroupService, EnvelopeHandler):
                 return await self._on_bot_join(ctx)
             case EnvelopeType.BOT_LEAVE:
                 return await self._on_bot_leave(ctx)
+            case EnvelopeType.BOT_ALIAS_SYNC:
+                return await self._on_bot_alias_sync(ctx)
+            case EnvelopeType.BOT_ALIAS_PROPOSE:
+                return await self._on_bot_alias_propose(ctx)
             case EnvelopeType.ANNOUNCEMENT:
                 return await self._on_announcement(ctx)
         return _rejected("no_handler")
@@ -586,6 +705,7 @@ class MqttGroupService(GroupService, EnvelopeHandler):
         session.state_version = state.state_version
         self._sessions.save(session)
         self._apply_members(session, state)
+        self._consume_pending_alias_sync(session, state.owner_uuid)
         await self._subscribe(session)
         await self._watch_members(session)
         self._chat.add_system_message(session.id, "system.joined_group", name=state.name)
@@ -668,6 +788,7 @@ class MqttGroupService(GroupService, EnvelopeHandler):
         session.key_version = max(session.key_version, state.key_version)
         session.state_version = state.state_version
         self._apply_members(session, state)
+        self._consume_pending_alias_sync(session, state.owner_uuid)
         if state.dissolved:
             session.status = SessionStatus.DISSOLVED
             self._chat.add_system_message(session.id, "system.group_dissolved")
@@ -713,15 +834,16 @@ class MqttGroupService(GroupService, EnvelopeHandler):
         prior = ctx.prior_state
         if prior is not None and prior.type == JournalStateType.DECISION:
             if prior.approved and prior.bot_permission is not None:
-                await self._execute_bot(ctx, prior.bot_permission)
+                await self._execute_bot(ctx, prior.bot_permission, prior.bot_alias)
                 return _done()
             return _rejected("user_rejected")
+        proposed = self._proposed_aliases.get((session.uuid, sender.uuid, payload.bot_uuid))
         expires = ctx.first_received_at + PENDING_TTL
         request = PendingRequest(
             request_uuid=ctx.envelope.uuid, type=PendingType.BOT_JOIN, journal_id=ctx.journal_id or "",
             from_uuid=sender.uuid, from_name=sender.name, session_id=session.id, group_name=session.name,
-            bot_uuid=payload.bot_uuid, bot_name=payload.bot_name, received_at=ctx.first_received_at,
-            expires_at=expires)
+            bot_uuid=payload.bot_uuid, bot_name=payload.bot_name, bot_alias=proposed,
+            received_at=ctx.first_received_at, expires_at=expires)
         self._chat.register_pending(request, ctx)
         return JournalState(type=JournalStateType.PENDING_APPROVAL, request_uuid=ctx.envelope.uuid,
                             request_type=PendingType.BOT_JOIN, expires_at=expires)
@@ -739,6 +861,50 @@ class MqttGroupService(GroupService, EnvelopeHandler):
             await self.set_bot(session.id, bot.id, None)
         except DomainError as e:
             logger.error("bot leave failed: {}", sanitize(e.error_code))
+        return _done()
+
+    async def _on_bot_alias_propose(self, ctx: InboundContext) -> JournalState:
+        payload: BotAliasProposePayload = ctx.payload  # type: ignore[assignment]
+        session, sender = ctx.session, ctx.sender
+        assert session is not None and sender is not None
+        if session.owner_user_id != self._me.id:
+            return _done("not_owner")
+        try:
+            alias = normalize_bot_alias(payload.preferred_alias)
+        except DomainError:
+            return _rejected("invalid_alias")
+        if alias is None:
+            return _rejected("invalid_alias")
+        self._proposed_aliases[(session.uuid, sender.uuid, payload.bot_uuid)] = alias
+        updated = False
+        for req in self._chat.list_pending():
+            if (req.type == PendingType.BOT_JOIN and req.session_id == session.id
+                    and req.from_uuid == sender.uuid and req.bot_uuid == payload.bot_uuid):
+                req.bot_alias = alias
+                updated = True
+        if updated:
+            self._sink.emit(PendingRequestsChanged(requests=self._chat.list_pending()))
+        return _done()
+
+    async def _on_bot_alias_sync(self, ctx: InboundContext) -> JournalState:
+        payload: BotAliasSyncPayload = ctx.payload  # type: ignore[assignment]
+        sender = ctx.sender
+        assert sender is not None
+        if ctx.session is not None and ctx.session.type == SessionType.GROUP and ctx.session.uuid != payload.group_uuid:
+            return _rejected("session_mismatch")
+        session = self._sessions.get_by_uuid(payload.group_uuid)
+        if session is None:
+            self._pending_alias_sync[payload.group_uuid] = (sender.uuid, payload.state_version, dict(payload.aliases))
+            return _done("buffered")
+        if session.type != SessionType.GROUP or not self._is_owner(session, sender):
+            return _rejected("not_owner")
+        if payload.state_version < session.state_version:
+            return _done("stale")
+        if payload.state_version > session.state_version:
+            self._pending_alias_sync[session.uuid] = (sender.uuid, payload.state_version, dict(payload.aliases))
+            return _done("buffered")
+        if self._apply_bot_aliases(session, payload.aliases):
+            self._sink.emit(SessionChanged(session_id=session.id))
         return _done()
 
     async def _on_announcement(self, ctx: InboundContext) -> JournalState:

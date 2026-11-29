@@ -1,19 +1,32 @@
 import os
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import mkstemp
 
-from sqlalchemy import Connection, Engine, MetaData, inspect
+from sqlalchemy import Column, Connection, Engine, Index, MetaData, Table, inspect
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
-from sqlalchemy.schema import CreateIndex
+from sqlalchemy.schema import CreateColumn, CreateIndex
 
 from termi_smart_chat.util.time import utc_now
 
 
 class SchemaMigrationError(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class _SchemaPlan:
+    missing_tables: tuple[Table, ...]
+    added_columns: tuple[tuple[Table, tuple[Column, ...]], ...]
+    drop_indexes: tuple[str, ...]
+    sync_indexes: tuple[tuple[Index, bool], ...]
+
+    @property
+    def has_changes(self) -> bool:
+        return bool(self.missing_tables or self.added_columns or self.drop_indexes or self.sync_indexes)
 
 
 def _backup(db_file: Path) -> None:
@@ -32,72 +45,194 @@ def _backup(db_file: Path) -> None:
         staging.unlink(missing_ok=True)
 
 
-def _validate_tables(conn: Connection, metadata: MetaData, added_columns: dict[str, dict[str, str]],
-                     optional_tables: Sequence[str]) -> None:
-    schema = inspect(conn)
-    existing = set(schema.get_table_names())
-    unexpected = existing - metadata.tables.keys()
-    missing = metadata.tables.keys() - existing - set(optional_tables)
-    if unexpected or missing:
-        raise SchemaMigrationError(f"unexpected tables: {sorted(unexpected)}; missing tables: {sorted(missing)}")
-
-    for table in metadata.sorted_tables:
-        if table.name not in existing:
-            continue
-        actual = {column["name"]: column for column in schema.get_columns(table.name)}
-        expected = set(table.c.keys())
-        unexpected = actual.keys() - expected
-        missing = expected - actual.keys() - added_columns.get(table.name, {}).keys()
-        if unexpected or missing:
-            raise SchemaMigrationError(
-                f"{table.name}: unexpected columns: {sorted(unexpected)}; missing columns: {sorted(missing)}"
-            )
-        for name, column in actual.items():
-            expected_column = table.c[name]
-            if (column["type"].compile(dialect=conn.dialect) != expected_column.type.compile(dialect=conn.dialect)
-                    or bool(column["primary_key"]) != expected_column.primary_key):
-                raise SchemaMigrationError(f"{table.name}.{name}: unexpected column type or primary key")
-
-
 def _normalized_sql(sql: str) -> str:
     return "".join(sql.lower().split())
 
 
-def _sync_indexes(conn: Connection, metadata: MetaData, legacy: dict[str, str] | None = None) -> None:
-    index_sql = dict(conn.exec_driver_sql("SELECT name, sql FROM sqlite_master WHERE type = 'index'").all())
+def _column_type(column_type, dialect) -> str:
+    return column_type.compile(dialect=dialect).upper()
+
+
+def _existing_named_indexes(conn: Connection) -> dict[str, tuple[str, str]]:
+    rows = conn.exec_driver_sql(
+        "SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL"
+    ).all()
+    return {name: (tbl_name, sql) for name, tbl_name, sql in rows}
+
+
+def _ensure_auto_addable(table: Table, column: Column) -> None:
+    if column.primary_key:
+        raise SchemaMigrationError(f"{table.name}.{column.name}: cannot auto-add primary key column")
+    if column.unique:
+        raise SchemaMigrationError(
+            f"{table.name}.{column.name}: cannot auto-add inline UNIQUE column; use a named unique Index instead"
+        )
+    if not column.nullable and column.server_default is None:
+        raise SchemaMigrationError(
+            f"{table.name}.{column.name}: cannot auto-add NOT NULL column without server_default"
+        )
+
+
+def _compile_add_column(conn: Connection, column: Column) -> str:
+    ddl = str(CreateColumn(column).compile(dialect=conn.dialect))
+    preparer = conn.dialect.identifier_preparer
+    for fk in sorted(column.foreign_keys, key=lambda item: (item.column.table.name, item.column.name)):
+        target_table = preparer.quote(fk.column.table.name)
+        target_col = preparer.quote(fk.column.name)
+        clause = f" REFERENCES {target_table} ({target_col})"
+        if fk.onupdate:
+            clause += f" ON UPDATE {fk.onupdate}"
+        if fk.ondelete:
+            clause += f" ON DELETE {fk.ondelete}"
+        ddl += clause
+    return ddl
+
+
+def _plan_sync(conn: Connection, metadata: MetaData, required_tables: Sequence[str]) -> _SchemaPlan:
+    schema = inspect(conn)
+    existing_tables = set(schema.get_table_names())
+    unexpected_tables = existing_tables - metadata.tables.keys()
+    missing_required = set(required_tables) - existing_tables
+    if unexpected_tables or missing_required:
+        raise SchemaMigrationError(
+            f"unexpected tables: {sorted(unexpected_tables)}; missing tables: {sorted(missing_required)}"
+        )
+
+    missing_tables = tuple(table for table in metadata.sorted_tables if table.name not in existing_tables)
+    added_columns: list[tuple[Table, tuple[Column, ...]]] = []
+
+    for table in metadata.sorted_tables:
+        if table.name not in existing_tables:
+            continue
+        actual = {column["name"]: column for column in schema.get_columns(table.name)}
+        expected = set(table.c.keys())
+        unexpected_columns = actual.keys() - expected
+        if unexpected_columns:
+            raise SchemaMigrationError(
+                f"{table.name}: unexpected columns: {sorted(unexpected_columns)}; missing columns: []"
+            )
+        for name, column in actual.items():
+            expected_column = table.c[name]
+            if (_column_type(column["type"], conn.dialect) != _column_type(expected_column.type, conn.dialect)
+                    or bool(column["primary_key"]) != expected_column.primary_key):
+                raise SchemaMigrationError(f"{table.name}.{name}: unexpected column type or primary key")
+        missing = tuple(column for column in table.columns if column.name not in actual)
+        for column in missing:
+            _ensure_auto_addable(table, column)
+        if missing:
+            added_columns.append((table, missing))
+
+    expected_indexes = {index.name: index for table in metadata.sorted_tables for index in table.indexes}
+    named_indexes = _existing_named_indexes(conn)
+
+    drop_indexes = tuple(
+        sorted(
+            name
+            for name, (tbl_name, _sql) in named_indexes.items()
+            if tbl_name in metadata.tables
+            and (name not in expected_indexes or expected_indexes[name].table.name != tbl_name)
+        )
+    )
+    dropped_set = set(drop_indexes)
+
+    sync_indexes: list[tuple[Index, bool]] = []
+    for table in metadata.sorted_tables:
+        if table.name not in existing_tables:
+            continue
+        for index in table.indexes:
+            expected_sql = str(CreateIndex(index).compile(dialect=conn.dialect))
+            existing = named_indexes.get(index.name)
+            if existing is None or index.name in dropped_set:
+                sync_indexes.append((index, False))
+            elif _normalized_sql(existing[1]) != _normalized_sql(expected_sql):
+                sync_indexes.append((index, True))
+
+    return _SchemaPlan(
+        missing_tables=missing_tables,
+        added_columns=tuple(added_columns),
+        drop_indexes=drop_indexes,
+        sync_indexes=tuple(sync_indexes),
+    )
+
+
+def _apply_plan(conn: Connection, plan: _SchemaPlan) -> None:
+    preparer = conn.dialect.identifier_preparer
+    for index_name in plan.drop_indexes:
+        conn.exec_driver_sql(f"DROP INDEX {preparer.quote(index_name)}")
+    for table in plan.missing_tables:
+        table.create(conn)
+    for table, columns in plan.added_columns:
+        quoted_table = preparer.quote(table.name)
+        for column in columns:
+            conn.exec_driver_sql(f"ALTER TABLE {quoted_table} ADD COLUMN {_compile_add_column(conn, column)}")
+    for index, needs_drop in plan.sync_indexes:
+        if needs_drop:
+            index.drop(conn)
+        index.create(conn)
+
+
+def _validate_final(conn: Connection, metadata: MetaData) -> None:
+    schema = inspect(conn)
+    existing_tables = set(schema.get_table_names())
+    unexpected_tables = existing_tables - metadata.tables.keys()
+    missing_tables = metadata.tables.keys() - existing_tables
+    if unexpected_tables or missing_tables:
+        raise SchemaMigrationError(
+            f"unexpected tables: {sorted(unexpected_tables)}; missing tables: {sorted(missing_tables)}"
+        )
+
+    for table in metadata.sorted_tables:
+        actual = {column["name"]: column for column in schema.get_columns(table.name)}
+        expected = set(table.c.keys())
+        unexpected_columns = actual.keys() - expected
+        missing_columns = expected - actual.keys()
+        if unexpected_columns or missing_columns:
+            raise SchemaMigrationError(
+                f"{table.name}: unexpected columns: {sorted(unexpected_columns)}; "
+                f"missing columns: {sorted(missing_columns)}"
+            )
+        for name, column in actual.items():
+            expected_column = table.c[name]
+            if (_column_type(column["type"], conn.dialect) != _column_type(expected_column.type, conn.dialect)
+                    or bool(column["primary_key"]) != expected_column.primary_key):
+                raise SchemaMigrationError(f"{table.name}.{name}: unexpected column type or primary key")
+
+    named_indexes = _existing_named_indexes(conn)
+    expected_indexes = {index.name: index for table in metadata.sorted_tables for index in table.indexes}
+    for name, (tbl_name, _sql) in named_indexes.items():
+        if tbl_name in metadata.tables and name not in expected_indexes:
+            raise SchemaMigrationError(f"unexpected index: {name}")
     for table in metadata.sorted_tables:
         for index in table.indexes:
-            previous = index_sql.get(index.name)
-            expected = str(CreateIndex(index).compile(dialect=conn.dialect))
-            if previous is not None and _normalized_sql(previous) == _normalized_sql(expected):
-                continue
-            if legacy is None or (previous is not None and _normalized_sql(previous) != legacy.get(index.name)):
+            existing = named_indexes.get(index.name)
+            expected_sql = str(CreateIndex(index).compile(dialect=conn.dialect))
+            if existing is None or existing[0] != table.name or _normalized_sql(existing[1]) != _normalized_sql(expected_sql):
                 raise SchemaMigrationError(f"unexpected or missing index: {index.name}")
-            if previous is not None:
-                index.drop(conn)
-            index.create(conn)
 
 
-def upgrade_v1(conn: Connection, metadata: MetaData, *, added_columns: dict[str, dict[str, str]] | None = None,
-               new_tables: Sequence[str] = (), legacy_indexes: dict[str, str] | None = None) -> None:
-    additions = added_columns or {}
-    tables = inspect(conn).get_table_names()
-    if tables:
-        _validate_tables(conn, metadata, additions, new_tables)
-        schema = inspect(conn)
-        for table, definitions in additions.items():
-            existing = {column["name"] for column in schema.get_columns(table)}
-            for column, definition in definitions.items():
-                if column not in existing:
-                    conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
-    metadata.create_all(conn)
-    legacy = {name: _normalized_sql(sql) for name, sql in (legacy_indexes or {}).items()}
-    _sync_indexes(conn, metadata, legacy)
+def _finalize_sync(conn: Connection, metadata: MetaData, current: int, version: int) -> None:
+    _validate_final(conn, metadata)
+    violation = conn.exec_driver_sql("PRAGMA foreign_key_check").first()
+    if violation is not None:
+        raise SchemaMigrationError(f"foreign key violation in {violation[0]}")
+    if current < version:
+        conn.exec_driver_sql(f"PRAGMA user_version={version}")
 
 
-def initialize_schema(engine: Engine, db_file: Path | None, metadata: MetaData,
-                      migrations: Sequence[Callable[[Connection], None]]) -> None:
-    version = len(migrations)
+def initialize_schema(
+    engine: Engine,
+    db_file: Path | None,
+    metadata: MetaData,
+    *,
+    version: int,
+    required_tables: Sequence[str] = (),
+    migrations: Mapping[int, Callable[[Connection], None]] | None = None,
+) -> None:
+    if version < 0:
+        raise ValueError(f"invalid schema version: {version}")
+    if migrations and any(ver <= 0 or ver > version for ver in migrations):
+        raise ValueError(f"migration versions must be within 1–{version}")
+
     location = str(db_file) if db_file is not None else ":memory:"
     try:
         if db_file is not None:
@@ -105,25 +240,49 @@ def initialize_schema(engine: Engine, db_file: Path | None, metadata: MetaData,
         with engine.connect() as conn:
             # sqlite3's legacy transaction mode does not start a transaction for DDL.
             conn.exec_driver_sql("BEGIN IMMEDIATE")
-            current = conn.exec_driver_sql("PRAGMA user_version").scalar_one()
-            if not 0 <= current <= version:
-                raise SchemaMigrationError(f"unsupported schema version {current} (supported: 0–{version})")
-            if current < version and db_file is not None and db_file.stat().st_size:
-                # Read committed pages, including the WAL, using a separate connection.
-                _backup(db_file)
-            for migration in migrations[current:]:
-                migration(conn)
-            _validate_tables(conn, metadata, {}, ())
-            _sync_indexes(conn, metadata)
-            if current < version:
-                violation = conn.exec_driver_sql("PRAGMA foreign_key_check").first()
-                if violation is not None:
-                    raise SchemaMigrationError(f"foreign key violation in {violation[0]}")
-                conn.exec_driver_sql(f"PRAGMA user_version={version}")
-            conn.commit()
+            try:
+                current = conn.exec_driver_sql("PRAGMA user_version").scalar_one()
+                if not 0 <= current <= version:
+                    raise SchemaMigrationError(f"unsupported schema version {current} (supported: 0–{version})")
+
+                existing_tables = inspect(conn).get_table_names()
+                if not existing_tables:
+                    metadata.create_all(conn)
+                    _validate_final(conn, metadata)
+                    if current < version:
+                        conn.exec_driver_sql(f"PRAGMA user_version={version}")
+                else:
+                    pending_hooks = [
+                        migrations[ver] for ver in sorted(migrations or ()) if current < ver <= version
+                    ]
+                    if pending_hooks:
+                        if db_file is not None and db_file.stat().st_size:
+                            # Read committed pages, including the WAL, using a separate connection.
+                            _backup(db_file)
+                        for hook in pending_hooks:
+                            hook(conn)
+                        plan = _plan_sync(conn, metadata, required_tables)
+                        if plan.has_changes:
+                            _apply_plan(conn, plan)
+                        _finalize_sync(conn, metadata, current, version)
+                    else:
+                        plan = _plan_sync(conn, metadata, required_tables)
+                        if current < version or plan.has_changes:
+                            if db_file is not None and db_file.stat().st_size:
+                                _backup(db_file)
+                            if plan.has_changes:
+                                _apply_plan(conn, plan)
+                            _finalize_sync(conn, metadata, current, version)
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
             if db_file is not None:
                 conn.exec_driver_sql("PRAGMA journal_mode=WAL")
     except (OSError, sqlite3.Error, SQLAlchemyError, SchemaMigrationError) as error:
         engine.dispose()
         detail = error.orig if isinstance(error, DBAPIError) else error
         raise SchemaMigrationError(f"{location}: {detail}") from error
+    except BaseException:
+        engine.dispose()
+        raise

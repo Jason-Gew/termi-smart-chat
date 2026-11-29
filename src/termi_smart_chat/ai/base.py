@@ -101,7 +101,7 @@ class BotService(ABC):
         ...
 
     @abstractmethod
-    async def request_join(self, group_session_id: int, bot_name: str) -> None:
+    async def request_join(self, group_session_id: int, bot_name: str, *, preferred_alias: str | None = None) -> None:
         """把本机配置的 Bot 拉进群；群主本人发起时由界面随后设置权限。"""
 
     @abstractmethod

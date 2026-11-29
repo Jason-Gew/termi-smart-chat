@@ -508,8 +508,8 @@ class GroupService(ABC):
         ...
 
     @abstractmethod
-    async def request_bot_join(self, session_id: int, bot_name: str) -> User:
-        """群主直接返回 Bot 用户（随后由群主调用 set_bot 授权）；成员发送 bot_join_request。"""
+    async def request_bot_join(self, session_id: int, bot_name: str, *, preferred_alias: str | None = None) -> User:
+        """群主直接返回 Bot 用户（随后由群主调用 set_bot 授权）；成员发送 bot_join_request 与可选建议别名。"""
         ...
 
     @abstractmethod
@@ -517,12 +517,20 @@ class GroupService(ABC):
         ...
 
     @abstractmethod
-    async def approve_bot(self, request_uuid: str, permission: BotPermission | None) -> None:
+    def suggest_bot_alias(self, session_id: int, bot_name: str, host_user_id: int, *,
+                          exclude_bot_user_id: int | None = None) -> str:
+        """按群内规则生成默认 Bot 别名（<bot>~<host> 或 <bot>~<host>#<uid后4位>）。"""
+        ...
+
+    @abstractmethod
+    async def approve_bot(self, request_uuid: str, permission: BotPermission | None, *,
+                          alias: str | None = None) -> None:
         """permission 为 None 表示拒绝。"""
         ...
 
     @abstractmethod
-    async def set_bot(self, session_id: int, bot_user_id: int, permission: BotPermission | None) -> None:
+    async def set_bot(self, session_id: int, bot_user_id: int, permission: BotPermission | None, *,
+                      alias: str | None = None) -> None:
         """None 表示移除。"""
         ...
 

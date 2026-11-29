@@ -6,6 +6,7 @@ from pathlib import Path
 from textual.widgets import Button, Checkbox, Input, Label, OptionList, Select
 from textual.widgets._toast import Toast, ToastRack
 
+from termi_smart_chat import i18n
 from termi_smart_chat.config.app_config import load_app_config
 from termi_smart_chat.i18n import t
 from termi_smart_chat.main import build_context, build_services
@@ -19,7 +20,7 @@ from termi_smart_chat.tui.screens.dialogs import (
     ConfirmDialog, FilePickerDialog, PskVerifyCardDialog, SelectDialog, SizedDirectoryTree,
 )
 from termi_smart_chat.tui.screens.login import LoginScreen
-from termi_smart_chat.tui.screens.setup import ConfigSettingsDialog, SetupScreen
+from termi_smart_chat.tui.screens.setup import BrokerEditDialog, ConfigSettingsDialog, SetupScreen
 from termi_smart_chat.tui.widgets.chat_view import ChatMarkdown, Composer, CopyableMarkdownFence, FileCard, MessageView
 from termi_smart_chat.tui.widgets.session_list import SessionEntry
 from termi_smart_chat.util.id_generator import new_message_uuid, new_uuid4
@@ -53,6 +54,23 @@ async def test_setup_wizard_pure_ai_and_config_dialog(tmp_path):
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         assert isinstance(app.screen, SetupScreen)
+        # Step 1: language selection is shown first (not directly jumping to Chinese form).
+        assert app.screen.step == "lang"
+        assert app.screen.query_one("#lang-en", Button).region.height > 0
+        assert app.screen.query_one("#lang-zh", Button).region.height > 0
+        await pilot.click("#lang-zh")
+        await pilot.pause(0.2)
+
+        # Step 2: mode selection in Chinese.
+        assert app.screen.step == "mode"
+        assert i18n.current() == "zh_CN"
+        await pilot.click("#mode-pure-ai")
+        await pilot.pause(0.2)
+
+        # Step 3: Pure AI form fields must be rendered with real visible height (> 0).
+        assert app.screen.step == "form"
+        assert app.screen.query_one("#setup-ai-section").region.height > 0
+        assert app.screen.query_one("#setup-bot-name", Input).region.height > 0
         app.screen.query_one("#setup-bot-name", Input).value = "My Local AI"
         app.screen.query_one("#setup-bot-url", Input).value = "http://127.0.0.1:9999/v1"
         app.screen.query_one("#setup-bot-model", Input).value = "demo-model"
@@ -61,6 +79,7 @@ async def test_setup_wizard_pure_ai_and_config_dialog(tmp_path):
         await pilot.pause(0.3)
         assert isinstance(app.screen, LoginScreen)
         cfg = load_app_config(tmp_path)
+        assert cfg.app.language == "zh_CN"
         assert cfg.enabled_brokers() == []
         assert cfg.ai.bots[0].name == "My Local AI"
 
@@ -76,6 +95,201 @@ async def test_setup_wizard_pure_ai_and_config_dialog(tmp_path):
         await pilot.click("#cfg-save")
         await pilot.pause(0.2)
         assert svc.ctx.config.app.max_file_mb == 25
+
+
+async def test_setup_wizard_language_and_mqtt_broker_full_flow(tmp_path):
+    """首次启动先选英文，进入 AI+MQTT 模式完整配置 Broker（含 ca_certs/32位 client_id/qos）且跳过 AI。"""
+    ca_file = tmp_path / "config" / "ca.pem"
+    ca_file.parent.mkdir(parents=True, exist_ok=True)
+    ca_file.write_text("-----BEGIN CERTIFICATE-----\nDEMO\n-----END CERTIFICATE-----\n", encoding="utf-8")
+
+    app = TermiChatApp(
+        None,
+        setup_root=tmp_path,
+        context_builder=build_context,
+        services_builder=build_services,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        assert isinstance(app.screen, SetupScreen)
+        assert app.screen.step == "lang"
+
+        # Choose English first.
+        await pilot.click("#lang-en")
+        await pilot.pause(0.2)
+        assert app.screen.step == "mode"
+        assert i18n.current() == "en_US"
+
+        # Choose AI + MQTT Encrypted Chat.
+        await pilot.click("#mode-full")
+        await pilot.pause(0.2)
+        assert app.screen.step == "form"
+
+        # Guard against 0-height Vertical-inside-VerticalScroll collapse regression.
+        assert app.screen.query_one("#setup-broker-section").region.height > 0
+        for widget_id in (
+            "#setup-broker-name",
+            "#setup-broker-host",
+            "#setup-broker-port",
+            "#setup-broker-ca-certs",
+            "#setup-broker-client-id",
+            "#setup-broker-qos",
+        ):
+            assert app.screen.query_one(widget_id).region.height > 0, f"{widget_id} collapsed"
+
+        # Defaults: tcp, port 8883, tls=True (CA visible, ws_path hidden), qos=1, AI collapsed.
+        assert app.screen.query_one("#setup-broker-transport", Select).value == "tcp"
+        assert app.screen.query_one("#setup-broker-port", Input).value == "8883"
+        assert app.screen.query_one("#setup-broker-tls", Checkbox).value is True
+        assert not app.screen.query_one("#setup-broker-ca-group").has_class("-hidden")
+        assert app.screen.query_one("#setup-broker-ws-group").has_class("-hidden")
+        assert app.screen.query_one("#setup-broker-qos", Select).value == 1
+        assert app.screen.query_one("#setup-include-ai", Checkbox).value is False
+        assert app.screen.query_one("#setup-ai-section").has_class("-hidden")
+
+        # Auto-generated 32-char random client_id + regenerate button.
+        cid_input = app.screen.query_one("#setup-broker-client-id", Input)
+        initial_cid = cid_input.value
+        assert len(initial_cid) == 32 and all(c in "0123456789abcdef" for c in initial_cid)
+        app.screen.query_one("#setup-broker-client-id-gen").scroll_visible(animate=False)
+        await pilot.pause()
+        await pilot.click("#setup-broker-client-id-gen")
+        await pilot.pause()
+        regenerated_cid = cid_input.value
+        assert len(regenerated_cid) == 32 and regenerated_cid != initial_cid
+
+        # Conditional fields & smart default port transitions.
+        tls_cb = app.screen.query_one("#setup-broker-tls", Checkbox)
+        transport_sel = app.screen.query_one("#setup-broker-transport", Select)
+        port_input = app.screen.query_one("#setup-broker-port", Input)
+
+        tls_cb.value = False
+        await pilot.pause()
+        assert app.screen.query_one("#setup-broker-ca-group").has_class("-hidden")
+        assert port_input.value == "1883"
+
+        transport_sel.value = "websockets"
+        await pilot.pause()
+        assert not app.screen.query_one("#setup-broker-ws-group").has_class("-hidden")
+        assert port_input.value == "8083"
+
+        tls_cb.value = True
+        await pilot.pause()
+        assert not app.screen.query_one("#setup-broker-ca-group").has_class("-hidden")
+        assert port_input.value == "8084"
+
+        transport_sel.value = "tcp"
+        await pilot.pause()
+        assert app.screen.query_one("#setup-broker-ws-group").has_class("-hidden")
+        assert port_input.value == "8883"
+
+        # Fill broker settings; verify username-without-password is rejected cleanly.
+        app.screen.query_one("#setup-broker-name", Input).value = "corp-mqtt"
+        app.screen.query_one("#setup-broker-host", Input).value = "mqtt.corp.local"
+        port_input.value = "9883"
+        app.screen.query_one("#setup-broker-ca-certs", Input).value = "config/ca.pem"
+        app.screen.query_one("#setup-broker-username", Input).value = "alice"
+        app.screen.query_one("#setup-broker-qos", Select).value = 2
+
+        app.screen.query_one("#setup-save").scroll_visible(animate=False)
+        await pilot.pause()
+        await pilot.click("#setup-save")
+        await pilot.pause()
+        assert isinstance(app.screen, SetupScreen)
+        assert str(app.screen.query_one("#setup-error", Label).render()) != ""
+
+        # Supply password and save with AI skipped.
+        app.screen.query_one("#setup-broker-password", Input).value = "s3cr3t"
+        app.screen.query_one("#setup-save").scroll_visible(animate=False)
+        await pilot.pause()
+        await pilot.click("#setup-save")
+        await pilot.pause(0.3)
+
+        assert isinstance(app.screen, LoginScreen)
+        assert i18n.current() == "en_US"
+        cfg = load_app_config(tmp_path)
+        assert cfg.app.language == "en_US"
+        assert cfg.ai.bots == []
+        assert len(cfg.brokers) == 1
+        broker = cfg.brokers[0]
+        assert broker.name == "corp-mqtt"
+        assert broker.host == "mqtt.corp.local"
+        assert broker.port == 9883
+        assert broker.transport.value == "tcp"
+        assert broker.tls is True
+        assert broker.ca_certs is not None and Path(broker.ca_certs).resolve() == ca_file.resolve()
+        assert broker.username == "alice"
+        assert broker.password is not None and broker.password.get_secret_value() == "s3cr3t"
+        assert broker.client_id == regenerated_cid
+        assert broker.qos == 2
+
+
+async def test_setup_wizard_manual_yaml_template_and_broker_edit_dialog(tmp_path):
+    """验证方案 C 的手动编辑 config.yaml 逃生口，以及应用内 BrokerEditDialog 完整字段。"""
+    manual_root = tmp_path / "manual"
+    app = TermiChatApp(
+        None,
+        setup_root=manual_root,
+        context_builder=build_context,
+        services_builder=build_services,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await pilot.click("#lang-en")
+        await pilot.pause(0.2)
+        await pilot.click("#setup-manual-yaml")
+        await pilot.pause(0.2)
+
+    cfg_file = manual_root / "config" / "config.yaml"
+    assert cfg_file.is_file()
+    assert "language: en_US" in cfg_file.read_text(encoding="utf-8")
+    assert app.setup_exit_message is not None and str(cfg_file) in app.setup_exit_message
+
+    # Verify BrokerEditDialog for both new broker (auto 32-char client_id) and editing existing broker.
+    app2, _svc = setup(tmp_path / "edit_broker")
+    results: list[dict | None] = []
+    async with app2.run_test(size=(120, 44)) as pilot:
+        await pilot.pause()
+        app2.push_screen(BrokerEditDialog("Add Broker", None, root=tmp_path), results.append)
+        await pilot.pause(0.2)
+        dlg = app2.screen
+        assert isinstance(dlg, BrokerEditDialog)
+        auto_cid = dlg.query_one("#broker-client-id", Input).value
+        assert len(auto_cid) == 32
+        dlg.query_one("#broker-name", Input).value = "ws-broker"
+        dlg.query_one("#broker-host", Input).value = "ws.example.com"
+        dlg.query_one("#broker-transport", Select).value = "websockets"
+        await pilot.pause()
+        assert not dlg.query_one("#broker-ws-group").has_class("-hidden")
+        assert dlg.query_one("#broker-port", Input).value == "8084"
+        dlg.query_one("#broker-ws-path", Input).value = "/custom-ws"
+        dlg.query_one("#broker-ca-certs", Input).value = "config/lab-ca.pem"
+        dlg.query_one("#broker-qos", Select).value = 2
+        dlg.query_one("#ok").scroll_visible(animate=False)
+        await pilot.pause()
+        await pilot.click("#ok")
+        await pilot.pause(0.2)
+
+        assert len(results) == 1 and results[0] is not None
+        created = results[0]
+        assert created["name"] == "ws-broker"
+        assert created["transport"] == "websockets"
+        assert created["ws_path"] == "/custom-ws"
+        assert created["ca_certs"] == "config/lab-ca.pem"
+        assert created["client_id"] == auto_cid
+        assert created["qos"] == 2
+
+        # Editing preserves existing client_id.
+        app2.push_screen(BrokerEditDialog("Edit Broker", created, root=tmp_path), results.append)
+        await pilot.pause(0.2)
+        dlg2 = app2.screen
+        assert isinstance(dlg2, BrokerEditDialog)
+        assert dlg2.query_one("#broker-client-id", Input).value == auto_cid
+        dlg2.query_one("#ok").scroll_visible(animate=False)
+        await pilot.pause()
+        await pilot.click("#ok")
+        await pilot.pause(0.2)
+        assert results[1] is not None and results[1]["client_id"] == auto_cid
 
 
 async def test_code_copy_external_link_confirm_quote_reply_and_local_delete(tmp_path, monkeypatch):

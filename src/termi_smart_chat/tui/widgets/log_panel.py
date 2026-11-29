@@ -1,3 +1,4 @@
+# noinspection PyPackageRequirements
 from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
@@ -5,11 +6,13 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, Input, Label, RichLog, Select, TextArea
 
 from termi_smart_chat.i18n import t
+from termi_smart_chat.model import constant
 from termi_smart_chat.tui.screens.dialogs import Dialog, SelectDialog
 from termi_smart_chat.tui.ui_logging import UiLogBuffer
 
 
 class LogDetailDialog(Dialog[None]):
+
     def __init__(self, text: str) -> None:
         super().__init__()
         self.text = text
@@ -36,14 +39,13 @@ class LogPanel(Vertical):
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="log-controls"):
-            yield Select([(name, level) for name, level in [("DEBUG", 10), ("INFO", 20),
-                         ("WARNING", 30), ("ERROR", 40)]], value=20, allow_blank=False, id="log-level")
+            yield Select(constant.LOG_LEVEL_OPTIONS, value=20, allow_blank=False, id="log-level")
             yield Input(placeholder=t("upgrade.log_filter"), id="log-filter")
             yield Button(t("upgrade.pause"), id="log-pause")
             yield Button(t("upgrade.follow"), id="log-follow")
             yield Button(t("upgrade.clear"), id="log-clear")
             yield Button(t("upgrade.log_detail"), id="log-detail")
-            yield Button("×", id="log-close")
+            yield Button(constant.SYMBOL_CLOSE, id="log-close")
         yield Label("", id="log-status", markup=False)
         yield RichLog(max_lines=4000, markup=False, highlight=False, auto_scroll=False, wrap=False, id="log-lines")
 
@@ -54,9 +56,11 @@ class LogPanel(Vertical):
         if self.has_class("-hidden") or self.paused:
             return
         output = self.query_one(RichLog)
-        at_end = output.scroll_y >= output.max_scroll_y - 1
+        scroll_y = output.scroll_y
+        at_end = isinstance(scroll_y, (int, float)) and scroll_y >= output.max_scroll_y - 1
         needle = self.query_one("#log-filter", Input).value.casefold()
-        level = self.query_one(Select).value
+        raw_level = self.query_one(Select).value
+        level = raw_level if isinstance(raw_level, int) else 20
         for entry in self.buffer.read(self.cursor):
             self.cursor = entry.sequence
             if entry.level < level or needle not in (entry.module + " " + entry.text).casefold():
@@ -94,7 +98,8 @@ class LogPanel(Vertical):
     @work
     async def show_detail(self) -> None:
         needle = self.query_one("#log-filter", Input).value.casefold()
-        level = self.query_one(Select).value
+        raw_level = self.query_one(Select).value
+        level = raw_level if isinstance(raw_level, int) else 20
         entries = [e for e in self.buffer.read(self.clear_cursor, 2000)
                    if e.level >= level and needle in (e.module + " " + e.text).casefold()]
         if not entries:

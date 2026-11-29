@@ -49,6 +49,8 @@ class EnvelopeType(StrEnum):
     GROUP_LEAVE = "group_leave"
     BOT_JOIN_REQUEST = "bot_join_request"
     BOT_LEAVE = "bot_leave"
+    BOT_ALIAS_SYNC = "bot_alias_sync"
+    BOT_ALIAS_PROPOSE = "bot_alias_propose"
     ANNOUNCEMENT = "announcement"
     PSK_OFF = "psk_off"
     PING = "ping"
@@ -60,7 +62,8 @@ INBOX_TYPES = frozenset({
     EnvelopeType.FILE_ACK, EnvelopeType.FILE_RESUME, EnvelopeType.FILE_COMPLETE, EnvelopeType.FILE_CANCEL,
     EnvelopeType.CONTACT_REQUEST, EnvelopeType.CONTACT_ACCEPT,
     EnvelopeType.GROUP_INVITE, EnvelopeType.GROUP_KEY, EnvelopeType.GROUP_REMOVED,
-    EnvelopeType.GROUP_JOIN_REQUEST, EnvelopeType.PSK_OFF, EnvelopeType.PING, EnvelopeType.PONG,
+    EnvelopeType.GROUP_JOIN_REQUEST, EnvelopeType.BOT_ALIAS_SYNC,
+    EnvelopeType.PSK_OFF, EnvelopeType.PING, EnvelopeType.PONG,
 })
 CONTACT_CONTROL_TYPES = frozenset({EnvelopeType.CONTACT_DELETE})
 BASE_KEY_TYPES = frozenset({
@@ -75,6 +78,7 @@ GROUP_TYPES = frozenset({
     EnvelopeType.TEXT,
     EnvelopeType.GROUP_UPDATE, EnvelopeType.GROUP_LEAVE,
     EnvelopeType.BOT_JOIN_REQUEST, EnvelopeType.BOT_LEAVE,
+    EnvelopeType.BOT_ALIAS_SYNC, EnvelopeType.BOT_ALIAS_PROPOSE,
     EnvelopeType.PSK_OFF, EnvelopeType.PING, EnvelopeType.PONG,
 })
 SENDER_KEYS_TYPES = frozenset({EnvelopeType.CONTACT_REQUEST, EnvelopeType.GROUP_JOIN_REQUEST})
@@ -213,6 +217,17 @@ class BotLeavePayload(_Payload):
     bot_uuid: str
 
 
+class BotAliasSyncPayload(_Payload):
+    group_uuid: str
+    state_version: int = Field(ge=0)
+    aliases: dict[str, str | None] = {}
+
+
+class BotAliasProposePayload(_Payload):
+    bot_uuid: str
+    preferred_alias: str
+
+
 class AnnouncementPayload(_Payload):
     content: str
 
@@ -236,6 +251,8 @@ PAYLOAD_TYPES: dict[EnvelopeType, type[BaseModel]] = {
     EnvelopeType.GROUP_LEAVE: EmptyPayload,
     EnvelopeType.BOT_JOIN_REQUEST: BotJoinRequestPayload,
     EnvelopeType.BOT_LEAVE: BotLeavePayload,
+    EnvelopeType.BOT_ALIAS_SYNC: BotAliasSyncPayload,
+    EnvelopeType.BOT_ALIAS_PROPOSE: BotAliasProposePayload,
     EnvelopeType.ANNOUNCEMENT: AnnouncementPayload,
     EnvelopeType.PSK_OFF: EmptyPayload,
     EnvelopeType.PING: EmptyPayload,

@@ -116,6 +116,7 @@ session_member = Table(
     Column("user_id", Integer, ForeignKey("app_user.id"), nullable=False),
     Column("role", TEXT, nullable=False),
     Column("status", TEXT, nullable=False),
+    Column("alias", TEXT),
     Column("bot_permission", JsonTextType),
     *_timestamps(),
     UniqueConstraint("session_id", "user_id"),

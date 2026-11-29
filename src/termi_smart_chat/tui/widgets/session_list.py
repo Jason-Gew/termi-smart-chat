@@ -9,10 +9,15 @@ from textual.message import Message
 from textual.widgets import Button, Input, Label, ListItem, ListView, Static
 
 from termi_smart_chat.i18n import t
+from termi_smart_chat.model import constant
 from termi_smart_chat.model.sessions import NotifyMode
 from termi_smart_chat.model.user_meta import PresenceState
 
-PRESENCE_GLYPH = {PresenceState.ONLINE: "●", PresenceState.INACTIVE: "◐", PresenceState.OFFLINE: "○"}
+PRESENCE_GLYPH = {
+    PresenceState.ONLINE: constant.PRESENCE_ONLINE_GLYPH,
+    PresenceState.INACTIVE: constant.PRESENCE_INACTIVE_GLYPH,
+    PresenceState.OFFLINE: constant.PRESENCE_OFFLINE_GLYPH,
+}
 _MIN_DT = datetime.min.replace(tzinfo=timezone.utc)
 
 
@@ -77,11 +82,11 @@ class SessionEntry(ListItem):
     def compose(self) -> ComposeResult:
         with Horizontal(classes="entry-row"):
             if self.data.pinned:
-                yield SidebarLabel("★", classes="pin-badge")
+                yield SidebarLabel(constant.SYMBOL_PIN, classes="pin-badge")
             if self.data.kind == "contact":
                 yield PresenceDot(self.data.presence)
             elif self.show_type_prefix:
-                tag = "G" if self.data.kind == "group" else "AI"
+                tag = constant.TAG_GROUP if self.data.kind == "group" else constant.TAG_AI
                 yield SidebarLabel(tag, classes="entry-type-tag")
             yield SidebarLabel(self.data.name, classes="entry-name", markup=False)
             if self.data.has_mention:
@@ -196,7 +201,7 @@ class SessionList(Vertical):
         index = view.index
         await view.clear()
         await view.extend(SessionEntry(d, d.key == self._selected, show_type_prefix=show_type_prefix) for d in items)
-        if index is not None and items:
+        if isinstance(index, int) and items:
             view.index = min(index, len(items) - 1)
 
     def mark_selected(self, key: str | None) -> None:

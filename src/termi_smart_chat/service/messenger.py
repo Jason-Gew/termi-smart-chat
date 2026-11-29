@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import override
 
 from pydantic import BaseModel
 
@@ -43,6 +44,7 @@ class MqttMessenger(Messenger):
             sender_keys=sender_keys,
         )
 
+    @override
     async def send_direct(self, peer: User, envelope_type: EnvelopeType, payload: BaseModel, *,
                           with_sender_keys: bool = False, envelope_uuid: str | None = None,
                           sent_at: datetime | None = None) -> Envelope:
@@ -63,6 +65,7 @@ class MqttMessenger(Messenger):
             await self._broker.publish(broker, peer.inbox_topic, envelope.to_bytes())
         return envelope
 
+    @override
     async def clear_contact_control(self, peer: User) -> None:
         if not peer.inbox_topic or not peer.broker:
             return
@@ -70,6 +73,7 @@ class MqttMessenger(Messenger):
         topic = contact_control_topic_of_inbox(peer.inbox_topic, self._me.uuid)
         await self._broker.publish(broker, topic, b"", qos=CONTACT_CONTROL_QOS, retain=True)
 
+    @override
     async def send_group(self, session: Session, envelope_type: EnvelopeType, payload: BaseModel, *,
                          envelope_uuid: str | None = None, sent_at: datetime | None = None) -> Envelope:
         broker = self._check_broker(session.broker)
@@ -86,3 +90,4 @@ class MqttMessenger(Messenger):
         else:
             await self._broker.publish(broker, session.msg_topic, envelope.to_bytes())
         return envelope
+

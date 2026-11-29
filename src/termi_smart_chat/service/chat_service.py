@@ -2,6 +2,7 @@ import asyncio
 import json
 from collections import OrderedDict
 from datetime import datetime, timedelta
+from typing import override
 
 from loguru import logger
 from pydantic import ValidationError
@@ -70,20 +71,23 @@ class MqttChatService(ChatService):
         self._waiting: dict[str, dict[str, tuple[IncomingMessage, datetime]]] = {}
         self._pending: dict[str, tuple[PendingRequest, InboundContext]] = {}
 
-    # ---------------------------------------------------------------- wiring
+    # -------------------------------- wiring -------------------------------- #
 
+    @override
     def add_handler(self, handler: EnvelopeHandler) -> None:
         for envelope_type in handler.handled_types():
             self._handlers[envelope_type] = handler
 
+    @override
     def add_listener(self, listener: MessageListener) -> None:
         self._listeners.append(listener)
 
     def inbox_topics(self) -> dict[str, list[str]]:
         return {b.name: [inbox_topic(b.topic_prefix, self._me.uuid)] for b in self._config.enabled_brokers()}
 
-    # ---------------------------------------------------------------- inbound
+    # -------------------------------- inbound -------------------------------- #
 
+    @override
     async def run(self) -> None:
         await self._recover()
         try:
@@ -336,7 +340,7 @@ class MqttChatService(ChatService):
             await self._notify_listeners(session, message)
         return COMPLETED
 
-    # ---------------------------------------------------------------- recovery / waiting
+    # -------------------------------- recovery / waiting -------------------------------- #
 
     async def _recover(self) -> None:
         count = 0
@@ -376,7 +380,7 @@ class MqttChatService(ChatService):
             await self._process(incoming, journal_id, first_received_at,
                                 _state(JournalStateType.WAITING_KEY, group_uuid=group_uuid))
 
-    # ---------------------------------------------------------------- pending approvals
+    # -------------------------------- pending approvals -------------------------------- #
 
     def register_pending(self, request: PendingRequest, ctx: InboundContext) -> None:
         self._pending[request.request_uuid] = (request, ctx)

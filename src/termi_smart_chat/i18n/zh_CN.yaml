@@ -90,7 +90,7 @@ chat:
   streaming: 生成中…
   incomplete: 未完成
   load_more: 加载更早的消息
-  mention_hint: "Tab 补全：{names}"
+  mention_hint: "↑↓/Tab 补全：{names}"
   bot_via: "{bot} · {host}"
   notice: 公告
   action_copy: 复制
@@ -170,6 +170,7 @@ info:
   role_member: 成员
   role_bot: Bot
   via: "由 {host} 托管"
+  bot_original: "原名：{name}"
   history_on: 可读历史
   model: "模型：{model}"
   host: "主机：{host}"
@@ -220,8 +221,12 @@ dialog:
   pending_contact: "{name} 请求添加你为联系人\n指纹：{fingerprint}"
   pending_group: "{name} 申请加入 {group}\n指纹：{fingerprint}"
   pending_bot: "{name} 申请把 Bot {bot} 加入 {group}"
+  pending_bot_alias: "{name} 申请把 Bot {bot} 加入 {group}\n建议别名：{alias}"
   no_pending: 没有待处理的请求。
   bot_permission_title: "Bot 权限：{bot}"
+  bot_alias_title: "引入 Bot：{bot}"
+  bot_alias_label: 群内别名（用于 @ 提及）
+  bot_alias_hint: "默认带所属用户名后缀（群内同名用户自动附加 #uid后4位）；允许 ~ 和 #，不能含空格、@ 或 /。"
   read_history: 允许读取群历史
   allowed_members: 允许 @ 该 Bot 的成员
   psk_title: 密钥设置
@@ -331,6 +336,8 @@ error:
   empty_message: 消息为空。
   text_too_long: 消息太长。
   bot_not_found: 找不到 Bot。
+  bot_alias_invalid: "Bot 别名无效：不能含空白、@、/ 或不可见字符，且不超过 {max} 个字符。"
+  bot_alias_conflict: "群内已存在同名成员或 Bot 别名：{alias}。"
   cannot_resend: 这条消息无法重新发送。
   psk_not_supported: 该会话不支持 PSK。
   psk_required: 请先设置密钥。
@@ -429,10 +436,23 @@ upgrade:
 setup:
   title: "首次启动配置向导"
   subtitle: "选择使用模式并填写基础信息，保存至 config/config.yaml 后即可进入登录。"
+  step_mode_title: "选择使用模式"
+  step_mode_subtitle: "请选择首次启动的配置模式，后续可随时在应用内「配置设置」或 config.yaml 中调整。"
   mode_pure_ai: "纯 AI 模式（无需 Broker）"
+  mode_pure_ai_desc: "仅配置 1 个 AI Bot 即可开始本地 AI 对话与纯 AI 群聊，无需搭建 MQTT Broker。"
   mode_full: "AI + MQTT 加密聊天"
+  mode_full_desc: "先配置 MQTT Broker 开启端到端加密私聊/群聊；AI Bot 可选填，也可稍后在应用内添加。"
+  form_pure_ai_subtitle: "填写至少一个 AI Bot 配置，保存至 config/config.yaml 后即可进入登录。"
+  form_full_subtitle: "填写 MQTT Broker 连接参数，保存至 config/config.yaml 后即可进入登录；AI Bot 可稍后填写。"
+  manual_edit_hint: "如需一次性配置多个 Broker、联网搜索或高级参数，可直接生成配置文件：{path}"
+  manual_edit_btn: "生成 config.yaml 模板并手动编辑"
+  manual_edit_created: "已按所选语言生成默认配置文件：{path}\n请编辑并替换其中的占位符后重新启动应用。"
+  manual_edit_exists: "配置文件已存在：{path}\n请直接编辑该文件后重新启动应用。"
+  back: "← 上一步"
   ai_section: "AI Bot 配置"
   ai_optional_hint: "纯 AI 模式必填；加密聊天模式下可留空跳过。"
+  include_ai_now: "现在同时配置 AI Bot（可选，可稍后在应用内添加）"
+  ai_later_hint: "不勾选将跳过 AI 配置，登录后可在左上角「配置设置 -> AI Bots」中随时添加。"
   broker_section: "MQTT Broker 配置"
   bot_name: "Bot 显示名称"
   bot_type: "接口协议"
@@ -444,9 +464,24 @@ setup:
   broker_host: "Broker 主机地址"
   broker_port: "端口"
   broker_transport: "传输方式"
+  broker_ws_path: "WebSockets 路径"
   broker_tls: "启用 TLS 加密连接"
+  broker_ca_certs: "CA 证书路径（可选）"
+  broker_ca_certs_hint: "使用自签名 CA 时填写或浏览选择证书文件路径；留空则使用系统默认根证书。"
+  broker_ca_browse: "浏览…"
+  ca_picker_title: "选择 CA 证书文件"
   broker_username: "用户名（可选）"
   broker_password: "密码（可选）"
+  broker_client_id: "Client ID（默认随机 32 位）"
+  broker_client_id_hint: "已自动生成 32 位随机 ID 并写入配置以保持持久会话稳定；可重新生成或自定义，留空则由用户 UUID 派生。"
+  broker_client_id_gen: "重新生成"
+  broker_qos: "消息 QoS 等级"
+  broker_qos_1: "QoS 1（至少一次，默认）"
+  broker_qos_2: "QoS 2（恰好一次）"
+  broker_name_required: "请填写 Broker 名称。"
+  broker_host_required: "请填写 Broker 主机地址。"
+  broker_port_invalid: "端口无效：{port}（须为 1–65535 之间的整数）。"
+  broker_auth_pair: "Broker 用户名和密码须同时填写，或同时留空。"
   save_and_continue: "保存并进入登录"
   quit: "退出"
   need_ai_or_broker: "请至少填写一个完整的 AI Bot 或 MQTT Broker。"

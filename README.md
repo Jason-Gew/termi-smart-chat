@@ -103,22 +103,15 @@ Switch themes anytime from the top-right selector, or define custom themes under
 
 ### Install from Source
 
-**Option 1: Using `uv` (Recommended)**
-
 ```bash
+# Install directly via Git HTTPS
+uv tool install git+https://github.com/Jason-Gew/termi-smart-chat.git
+# or: python -m pip install git+https://github.com/Jason-Gew/termi-smart-chat.git
+
+# Or clone locally via HTTPS (for development & running tests)
 git clone https://github.com/Jason-Gew/termi-smart-chat.git
 cd termi-smart-chat
 uv sync
-```
-
-**Option 2: Using `pip`**
-
-```bash
-git clone https://github.com/Jason-Gew/termi-smart-chat.git
-cd termi-smart-chat
-python -m pip install -e .
-# Include dev dependencies if you plan to run tests:
-python -m pip install --group dev -e .
 ```
 
 ## Usage
@@ -141,7 +134,7 @@ flowchart LR
     D2 --> E
     B -- No --> F["Unlock Local Keystore"]
     E --> F
-    F --> G["Start Chatting"]
+    F --> G["Start"]
 ```
 
 Useful CLI flags:
@@ -151,6 +144,9 @@ uv run termi-smart-chat --setup            # Re-open the interactive setup wizar
 uv run termi-smart-chat --log              # Enable in-app runtime log panel (toggle via F7)
 uv run termi-smart-chat --home ./tsc-bob   # Run an isolated second local instance for testing
 ```
+
+> [!WARNING]
+> **Public MQTT Brokers for Testing**: To quickly try E2EE chat without self-hosting, you can use public test brokers such as [EMQX Public MQTT 5 Broker](https://www.emqx.com/en/mqtt/public-mqtt5-broker) or [FreeMQTT](https://freemqtt.com). Public brokers have no access control—use them **for testing only** and pay attention to security (never transmit real or sensitive data; deploy a private TLS broker for daily use).
 
 > Full configuration options (multi-broker, custom CA, multiple LLM providers) are documented in [config/config.example.yaml](config/config.example.yaml). `config/config.yaml` stores credentials locally and is ignored by Git—never commit it.
 
@@ -216,17 +212,12 @@ web_search:
 
 ## Testing
 
-GitHub Actions continuously verifies unit and offline AI tests across **Linux, macOS, and Windows** on Python 3.14.
-
 ```bash
-# Run unit & AI offline tests (matches CI / `make test`)
+# Unit & offline AI tests (matches CI)
 uv run pytest tests/unit tests/ai -m "not network"
 
-# Run all offline tests, including Textual TUI integration tests
+# All offline tests (including TUI)
 uv run pytest -m "not network"
-
-# Run full suite including public EMQX broker E2E test (requires internet)
-uv run pytest
 ```
 
 ## Support & Contributing

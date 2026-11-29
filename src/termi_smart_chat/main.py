@@ -35,7 +35,7 @@ from termi_smart_chat.service.receive_journal import SqliteReceiveJournal, journ
 from termi_smart_chat.util.console_font import apply_console_font
 from termi_smart_chat.util.id_generator import Snowflake
 from termi_smart_chat.util.lock import InstanceLock, InstanceLockError
-from termi_smart_chat.util.logging import setup_logging
+from termi_smart_chat.util.logging import setup_bootstrap_logging, setup_logging
 
 
 def build_context(root: Path) -> AppContext:
@@ -85,6 +85,7 @@ def build_services(ctx: AppContext, me: User, sink: EventSink) -> Services:
 
 
 def main(argv: list[str] | None = None) -> int:
+    setup_bootstrap_logging()
     parser = argparse.ArgumentParser(prog="termi-smart-chat")
     parser.add_argument("--home", type=Path, default=PROJECT_ROOT,
                         help="root directory containing config/, data/, key/, file/ (default: project root)")
@@ -96,8 +97,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         lock.acquire()
+
     except (InstanceLockError, OSError) as e:
-        print(f"{e}", file=sys.stderr)
+        logger.error("{}", e)
         return 1
     try:
         return _run_app(root, args.log, force_setup=args.setup)
@@ -124,11 +126,13 @@ def _run_app(root: Path, show_log: bool, *, force_setup: bool = False) -> int:
     try:
         paths.ensure_directories()
         needs_setup, _ = config_needs_setup(paths.config_file)
+
     except YAMLError as e:
-        print(f"config error: {e}", file=sys.stderr)
+        logger.error("config error: {}", e)
         return 2
+
     except OSError as e:
-        print(f"startup filesystem error: {e}", file=sys.stderr)
+        logger.error("startup filesystem error: {}", e)
         return 2
 
     if force_setup or (needs_setup and _is_interactive_tty()):
@@ -148,6 +152,7 @@ def _run_app(root: Path, show_log: bool, *, force_setup: bool = False) -> int:
             ui_sink_holder.append(buf.install())
             return buf
 
+        app: TermiChatApp | None = None
         try:
             app = TermiChatApp(
                 None,
@@ -157,28 +162,39 @@ def _run_app(root: Path, show_log: bool, *, force_setup: bool = False) -> int:
                 on_context_ready=_after_setup,
             )
             app.run()
+
         finally:
             for sink_id in ui_sink_holder:
                 logger.remove(sink_id)
             logger.complete()
+        if app is not None and app.setup_exit_message:
+            setup_bootstrap_logging()
+            logger.info("{}", app.setup_exit_message)
         return 0
 
     try:
         ctx = build_context(root)
+
     except (FileNotFoundError, ValueError, YAMLError) as e:
-        print(f"config error: {e}", file=sys.stderr)
+        logger.error("config error: {}", e)
         return 2
+
     except SchemaMigrationError as e:
-        print(f"database migration error: {e}", file=sys.stderr)
+        logger.error("database migration error: {}", e)
         return 2
+
     except OSError as e:
-        print(f"startup filesystem error: {e}", file=sys.stderr)
+        logger.error("startup filesystem error: {}", e)
         return 2
+
     try:
         console_sink = setup_logging()
+
     except OSError as e:
-        print(f"startup logging error: {e}", file=sys.stderr)
+        setup_bootstrap_logging()
+        logger.error("startup logging error: {}", e)
         return 2
+
     from termi_smart_chat.tui.ui_logging import UiLogBuffer
     log_buffer = UiLogBuffer(secrets=_collect_secrets(ctx)) if show_log else None
     ui_sink = log_buffer.install() if log_buffer is not None else None

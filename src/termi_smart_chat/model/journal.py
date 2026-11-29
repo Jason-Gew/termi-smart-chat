@@ -38,6 +38,7 @@ class JournalState(BaseModel):
     request_type: PendingType | None = None
     approved: bool | None = None
     bot_permission: BotPermission | None = None
+    bot_alias: str | None = None
     op_uuid: str | None = None
     expires_at: UtcDatetime | None = None
 
@@ -63,5 +64,6 @@ class PendingRequest(BaseModel):
     group_name: str | None = None
     bot_uuid: str | None = None
     bot_name: str | None = None
+    bot_alias: str | None = None
     received_at: UtcDatetime
     expires_at: UtcDatetime

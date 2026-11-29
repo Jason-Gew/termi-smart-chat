@@ -1,9 +1,11 @@
 from collections.abc import Callable
 from pathlib import Path
+from typing import override
 
-from sqlalchemy import Engine, Table, create_engine, delete, event, func, insert, inspect, select, update
+from sqlalchemy import Engine, Table, create_engine, delete, event, func, insert, select, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.engine import Connection, RowMapping
 from sqlalchemy.sql import Select
 
 from termi_smart_chat.model.file_transfer import FileTransfer, TransferStatus
@@ -14,40 +16,11 @@ from termi_smart_chat.repository import tables as t
 from termi_smart_chat.repository.base import (
     FileTransferRepository, MessageRepository, SessionRepository, UserRepository,
 )
-from termi_smart_chat.repository.migrations import initialize_schema, upgrade_v1
+from termi_smart_chat.repository.migrations import initialize_schema
 from termi_smart_chat.util.time import utc_now
 
-
-def _upgrade_chat_v1(conn: Connection) -> None:
-    upgrade_v1(
-        conn, t.metadata,
-        added_columns={
-            "app_user": {"password_hint": "TEXT"},
-            "file_transfer": {"received_bits": "BLOB NOT NULL DEFAULT X''"},
-            "session": {
-                "remark": "TEXT",
-                "pinned": "INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1))",
-                "notify_mode": "TEXT NOT NULL DEFAULT 'all'",
-            },
-        },
-        new_tables=("ai_invocation", "ai_protocol_message", "ai_function_call", "ai_web_search", "group_bot_context"),
-        legacy_indexes={
-            "uq_session_peer": "CREATE UNIQUE INDEX uq_session_peer ON session (type, peer_user_id) "
-                               "WHERE peer_user_id IS NOT NULL",
-        },
-    )
-
-
-def _upgrade_chat_v2(conn: Connection) -> None:
-    t.group_bot_context.create(conn, checkfirst=True)
-
-
-def _upgrade_chat_v3(conn: Connection) -> None:
-    existing = {column["name"] for column in inspect(conn).get_columns("session")}
-    if "pinned" not in existing:
-        conn.exec_driver_sql("ALTER TABLE session ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1))")
-    if "notify_mode" not in existing:
-        conn.exec_driver_sql("ALTER TABLE session ADD COLUMN notify_mode TEXT NOT NULL DEFAULT 'all'")
+CHAT_SCHEMA_VERSION = 4
+_CHAT_CORE_TABLES = ("app_user", "session", "session_member", "session_message", "file_transfer")
 
 
 def create_sqlite_engine(db_file: Path | None) -> Engine:
@@ -65,7 +38,13 @@ def create_sqlite_engine(db_file: Path | None) -> Engine:
         cur.execute("PRAGMA busy_timeout=5000")
         cur.close()
 
-    initialize_schema(engine, db_file, t.metadata, (_upgrade_chat_v1, _upgrade_chat_v2, _upgrade_chat_v3))
+    initialize_schema(
+        engine,
+        db_file,
+        t.metadata,
+        version=CHAT_SCHEMA_VERSION,
+        required_tables=_CHAT_CORE_TABLES,
+    )
     return engine
 
 
@@ -89,22 +68,27 @@ class SqliteUserRepository(UserRepository):
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
+    @override
     def get_local(self) -> User | None:
         return _select_one(self._engine, select(t.app_user).where(t.app_user.c.type == UserType.LOCAL),
                            User.model_validate)
 
+    @override
     def get(self, user_id: int) -> User | None:
         return _select_one(self._engine, select(t.app_user).where(t.app_user.c.id == user_id), User.model_validate)
 
+    @override
     def get_by_uuid(self, uuid: str) -> User | None:
         return _select_one(self._engine, select(t.app_user).where(t.app_user.c.uuid == uuid), User.model_validate)
 
+    @override
     def list_by_type(self, user_type: UserType) -> list[User]:
         stmt = select(t.app_user).where(t.app_user.c.type == user_type).order_by(t.app_user.c.name)
         with self._engine.connect() as conn:
             rows = conn.execute(stmt).mappings().all()
         return [User.model_validate(dict(r)) for r in rows]
 
+    @override
     def save(self, user: User) -> User:
         user.updated_at = utc_now()
         _upsert(self._engine, t.app_user, user.model_dump())
@@ -116,15 +100,15 @@ class SqliteSessionRepository(SessionRepository):
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
+    @override
     def group_bot_context_start(self, session_id: int, bot_id: int) -> int:
         table = t.group_bot_context
         with self._engine.connect() as conn:
             return conn.execute(select(table.c.after_message_id).where(
                 table.c.session_id == session_id, table.c.bot_id == bot_id)).scalar_one_or_none() or 0
 
+    @override
     def reset_group_bot_context(self, session_id: int, bot_id: int, after_message_id: int) -> None:
-        from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-
         table = t.group_bot_context
         stmt = sqlite_insert(table).values(session_id=session_id, bot_id=bot_id, after_message_id=after_message_id)
         with self._engine.begin() as conn:
@@ -132,27 +116,33 @@ class SqliteSessionRepository(SessionRepository):
                 index_elements=[table.c.session_id, table.c.bot_id],
                 set_={"after_message_id": func.max(table.c.after_message_id, after_message_id)}))
 
+    @override
     def get(self, session_id: int) -> Session | None:
         return _select_one(self._engine, select(t.session).where(t.session.c.id == session_id), Session.model_validate)
 
+    @override
     def get_by_uuid(self, uuid: str) -> Session | None:
         return _select_one(self._engine, select(t.session).where(t.session.c.uuid == uuid), Session.model_validate)
 
+    @override
     def list_by_type(self, session_type: SessionType) -> list[Session]:
         stmt = select(t.session).where(t.session.c.type == session_type).order_by(t.session.c.id)
         with self._engine.connect() as conn:
             rows = conn.execute(stmt).mappings().all()
         return [Session.model_validate(dict(r)) for r in rows]
 
+    @override
     def save(self, session: Session) -> Session:
         session.updated_at = utc_now()
         _upsert(self._engine, t.session, session.model_dump())
         return session
 
+    @override
     def delete(self, session_id: int) -> None:
         with self._engine.begin() as conn:
             conn.execute(delete(t.session).where(t.session.c.id == session_id))
 
+    @override
     def list_members(self, session_id: int) -> list[SessionMember]:
         stmt = select(t.session_member).where(t.session_member.c.session_id == session_id).order_by(
             t.session_member.c.id)
@@ -166,6 +156,7 @@ class SqliteSessionRepository(SessionRepository):
             result.append(SessionMember.model_validate(data))
         return result
 
+    @override
     def replace_members(self, session_id: int, members: list[SessionMember]) -> None:
         now = utc_now()
         with self._engine.begin() as conn:
@@ -188,6 +179,7 @@ class SqliteMessageRepository(MessageRepository):
         data["mentions"] = data["mentions"] or []
         return Message.model_validate(data)
 
+    @override
     def add(self, message: Message) -> bool:
         try:
             with self._engine.begin() as conn:
@@ -198,28 +190,34 @@ class SqliteMessageRepository(MessageRepository):
             raise
         return True
 
+    @override
     def get(self, message_id: int) -> Message | None:
         return _select_one(self._engine, select(t.session_message).where(t.session_message.c.id == message_id),
                            self._model)
 
+    @override
     def get_by_uuid(self, uuid: str) -> Message | None:
         return _select_one(self._engine, select(t.session_message).where(t.session_message.c.uuid == uuid), self._model)
 
+    @override
     def update(self, message: Message) -> None:
         message.updated_at = utc_now()
         with self._engine.begin() as conn:
             conn.execute(update(t.session_message).where(t.session_message.c.id == message.id)
                          .values(**message.model_dump(exclude={"id"})))
 
+    @override
     def delete(self, message_id: int) -> bool:
         with self._engine.begin() as conn:
             deleted = conn.execute(delete(t.session_message).where(t.session_message.c.id == message_id)).rowcount
         return deleted > 0
 
+    @override
     def delete_by_session(self, session_id: int) -> None:
         with self._engine.begin() as conn:
             conn.execute(delete(t.session_message).where(t.session_message.c.session_id == session_id))
 
+    @override
     def list_recent(self, session_id: int, limit: int, before_id: int | None = None) -> list[Message]:
         stmt = select(t.session_message).where(t.session_message.c.session_id == session_id)
         if before_id is not None:
@@ -229,6 +227,7 @@ class SqliteMessageRepository(MessageRepository):
             rows = conn.execute(stmt).mappings().all()
         return [self._model(r) for r in reversed(rows)]
 
+    @override
     def list_until(self, session_id: int, target_message_id: int, min_limit: int = 50) -> list[Message]:
         c = t.session_message.c
         with self._engine.connect() as conn:
@@ -242,6 +241,7 @@ class SqliteMessageRepository(MessageRepository):
             ).mappings().all()
         return [self._model(r) for r in reversed(rows)]
 
+    @override
     def first_text(self, session_id: int) -> Message | None:
         c = t.session_message.c
         stmt = (select(t.session_message)
@@ -250,6 +250,7 @@ class SqliteMessageRepository(MessageRepository):
                 .limit(1))
         return _select_one(self._engine, stmt, self._model)
 
+    @override
     def count_unread(self, session_id: int, after_id: int | None, local_user_id: int) -> int:
         stmt = select(func.count()).select_from(t.session_message).where(
             t.session_message.c.session_id == session_id,
@@ -260,6 +261,7 @@ class SqliteMessageRepository(MessageRepository):
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar_one())
 
+    @override
     def session_activity(self, local_user_id: int, local_user_uuid: str) -> dict[int, SessionActivity]:
         m, s = t.session_message.c, t.session.c
         activity: dict[int, SessionActivity] = {}
@@ -291,6 +293,7 @@ class SqliteMessageRepository(MessageRepository):
                     entry.unread_mentions += 1
         return activity
 
+    @override
     def mark_interrupted(self) -> int:
         """文本 sending 改为 failed，streaming 改为 incomplete。文件消息留着，供点对点续传。"""
         now = utc_now()
@@ -310,13 +313,16 @@ class SqliteFileTransferRepository(FileTransferRepository):
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
+    @override
     def get_by_uuid(self, uuid: str) -> FileTransfer | None:
         return _select_one(self._engine, select(t.file_transfer).where(t.file_transfer.c.uuid == uuid), _transfer)
 
+    @override
     def get_by_message(self, message_id: int) -> FileTransfer | None:
-        return _select_one(self._engine, select(t.file_transfer).where(t.file_transfer.c.message_id == message_id),
-                           _transfer)
+        return _select_one(self._engine, select(t.file_transfer)
+                           .where(t.file_transfer.c.message_id == message_id), _transfer)
 
+    @override
     def list_by_session(self, session_id: int) -> list[FileTransfer]:
         stmt = (select(t.file_transfer).join(t.session_message, t.session_message.c.id == t.file_transfer.c.message_id)
                 .where(t.session_message.c.session_id == session_id).order_by(t.file_transfer.c.id.desc()))
@@ -324,6 +330,7 @@ class SqliteFileTransferRepository(FileTransferRepository):
             rows = conn.execute(stmt).mappings().all()
         return [_transfer(r) for r in rows]
 
+    @override
     def list_resumable(self) -> list[FileTransfer]:
         stmt = select(t.file_transfer).where(t.file_transfer.c.status.in_([
             TransferStatus.SENDING, TransferStatus.RECEIVING, TransferStatus.STALLED,
@@ -332,11 +339,13 @@ class SqliteFileTransferRepository(FileTransferRepository):
             rows = conn.execute(stmt).mappings().all()
         return [_transfer(r) for r in rows]
 
+    @override
     def save(self, transfer: FileTransfer) -> FileTransfer:
         transfer.updated_at = utc_now()
         _upsert(self._engine, t.file_transfer, transfer.model_dump())
         return transfer
 
+    @override
     def fail_unfinished(self) -> int:
         """群文件不再续传。点对点的 sending / receiving / stalled 保留。"""
         now = utc_now()

@@ -1,8 +1,6 @@
-"""P0-1 ~ P0-6 与 P1-1 领域服务、迁移及工具模块单元测试。"""
+"""P0-1 ~ P0-6 与 P1-1 领域服务及工具模块单元测试。"""
 
-from contextlib import closing
 from datetime import timedelta
-import sqlite3
 
 import pytest
 
@@ -81,23 +79,16 @@ async def test_local_ai_group_works_without_broker_and_upgrades(tmp_path):
     assert exc2.value.error_code == "error.psk_required"
 
 
-def test_v2_to_v3_migration_and_session_activity_and_local_delete(tmp_path):
-    db_file = tmp_path / "chat.db"
-    engine = create_sqlite_engine(db_file)
-    with engine.begin() as conn:
-        conn.exec_driver_sql("INSERT INTO app_user (id, uuid, type, name) VALUES (1, 'me-uuid', 'local', 'Me')")
-        conn.exec_driver_sql("INSERT INTO app_user (id, uuid, type, name) VALUES (2, 'bob-uuid', 'contact', 'Bob')")
-        conn.exec_driver_sql("INSERT INTO session (id, uuid, type, status, owner_user_id, name) "
-                             "VALUES (10, 'g1', 'group', 'active', 1, 'Team')")
-        conn.exec_driver_sql("ALTER TABLE session DROP COLUMN pinned")
-        conn.exec_driver_sql("ALTER TABLE session DROP COLUMN notify_mode")
-        conn.exec_driver_sql("PRAGMA user_version=2")
-    engine.dispose()
-
-    upgraded = create_sqlite_engine(db_file)
+def test_session_activity_list_until_and_local_delete(tmp_path):
+    engine = create_sqlite_engine(tmp_path / "chat.db")
     try:
-        sessions = SqliteSessionRepository(upgraded)
-        messages = SqliteMessageRepository(upgraded)
+        with engine.begin() as conn:
+            conn.exec_driver_sql("INSERT INTO app_user (id, uuid, type, name) VALUES (1, 'me-uuid', 'local', 'Me')")
+            conn.exec_driver_sql("INSERT INTO app_user (id, uuid, type, name) VALUES (2, 'bob-uuid', 'contact', 'Bob')")
+            conn.exec_driver_sql("INSERT INTO session (id, uuid, type, status, owner_user_id, name) "
+                                 "VALUES (10, 'g1', 'group', 'active', 1, 'Team')")
+        sessions = SqliteSessionRepository(engine)
+        messages = SqliteMessageRepository(engine)
         group = sessions.get(10)
         assert group is not None and group.pinned is False and group.notify_mode == NotifyMode.ALL
 
@@ -127,12 +118,7 @@ def test_v2_to_v3_migration_and_session_activity_and_local_delete(tmp_path):
         window = messages.list_until(10, 101, min_limit=1)
         assert [m.id for m in window] == [101]
     finally:
-        upgraded.dispose()
-
-    backups = list((tmp_path / "backups").glob("chat-*.db"))
-    assert len(backups) == 1
-    with closing(sqlite3.connect(backups[0])) as copy:
-        assert copy.execute("PRAGMA user_version").fetchone() == (2,)
+        engine.dispose()
 
 
 def test_pin_notify_rules_and_sorting(tmp_path):

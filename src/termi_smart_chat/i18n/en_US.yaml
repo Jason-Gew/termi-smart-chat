@@ -90,7 +90,7 @@ chat:
   streaming: Generating...
   incomplete: Incomplete
   load_more: Load earlier messages
-  mention_hint: "Tab to complete: {names}"
+  mention_hint: "↑↓/Tab to complete: {names}"
   bot_via: "{bot} · {host}"
   notice: Notice
   action_copy: Copy
@@ -170,6 +170,7 @@ info:
   role_member: Member
   role_bot: Bot
   via: "via {host}"
+  bot_original: "Original: {name}"
   history_on: history
   model: "Model: {model}"
   host: "Host: {host}"
@@ -220,8 +221,12 @@ dialog:
   pending_contact: "Contact request from {name}\nFingerprint: {fingerprint}"
   pending_group: "{name} wants to join {group}\nFingerprint: {fingerprint}"
   pending_bot: "{name} wants to add bot {bot} to {group}"
+  pending_bot_alias: "{name} wants to add bot {bot} to {group}\nProposed alias: {alias}"
   no_pending: No pending requests.
   bot_permission_title: "Bot permission: {bot}"
+  bot_alias_title: "Add Bot: {bot}"
+  bot_alias_label: Group alias (for @ mentions)
+  bot_alias_hint: "Defaults to ~username (adds #uid4 on duplicate usernames); ~ and # allowed, no spaces, @, or /."
   read_history: Allow reading group history
   allowed_members: Members allowed to @ this bot
   psk_title: Key settings
@@ -334,6 +339,8 @@ error:
   empty_message: Message is empty.
   text_too_long: Message is too long.
   bot_not_found: Bot not found.
+  bot_alias_invalid: "Invalid bot alias: must be visible characters without whitespace, @, or /, up to {max} chars."
+  bot_alias_conflict: "Alias or member name already exists in this group: {alias}."
   cannot_resend: This message cannot be resent.
   psk_not_supported: PSK is not supported for this session.
   psk_required: Set a key first.
@@ -433,10 +440,23 @@ upgrade:
 setup:
   title: "First-Run Setup Wizard"
   subtitle: "Choose a mode and enter basic settings. Saved to config/config.yaml before login."
+  step_mode_title: "Choose Usage Mode"
+  step_mode_subtitle: "Pick how you want to start. You can update Brokers or AI Bots anytime in Config Settings or config.yaml."
   mode_pure_ai: "Pure AI Mode (No Broker)"
+  mode_pure_ai_desc: "Configure one AI Bot for local AI chats and AI-only groups. No MQTT Broker required."
   mode_full: "AI + MQTT Encrypted Chat"
+  mode_full_desc: "Configure an MQTT Broker for E2EE direct and group chats. AI Bots are optional and can be added later."
+  form_pure_ai_subtitle: "Enter at least one AI Bot to save config/config.yaml and continue to login."
+  form_full_subtitle: "Enter your MQTT Broker settings to save config/config.yaml and continue to login. AI Bot setup can be skipped for now."
+  manual_edit_hint: "Need multiple brokers, web search, or advanced options right away? Edit the YAML file directly: {path}"
+  manual_edit_btn: "Generate config.yaml Template & Edit Manually"
+  manual_edit_created: "Created default config template with your selected language: {path}\nReplace placeholders in the file and restart the app."
+  manual_edit_exists: "Config file already exists: {path}\nEdit the file directly and restart the app."
+  back: "← Back"
   ai_section: "AI Bot Settings"
   ai_optional_hint: "Required in Pure AI mode; optional in AI + MQTT mode."
+  include_ai_now: "Also configure an AI Bot now (optional; can be added later)"
+  ai_later_hint: "Leave unchecked to skip AI setup for now; add bots anytime via Config Settings -> AI Bots."
   broker_section: "MQTT Broker Settings"
   bot_name: "Bot Name"
   bot_type: "Protocol"
@@ -448,9 +468,24 @@ setup:
   broker_host: "Broker Host"
   broker_port: "Port"
   broker_transport: "Transport"
+  broker_ws_path: "WebSockets Path"
   broker_tls: "Enable TLS"
+  broker_ca_certs: "CA Certificate Path (optional)"
+  broker_ca_certs_hint: "Enter or browse to a self-signed CA file path; leave blank to use system CA certificates."
+  broker_ca_browse: "Browse…"
+  ca_picker_title: "Select CA Certificate File"
   broker_username: "Username (optional)"
   broker_password: "Password (optional)"
+  broker_client_id: "Client ID (32-char random default)"
+  broker_client_id_hint: "Auto-generated 32-char random ID saved for stable persistent sessions; regenerate, customize, or leave blank to derive from user UUID."
+  broker_client_id_gen: "Regenerate"
+  broker_qos: "QoS Level"
+  broker_qos_1: "QoS 1 (At least once, default)"
+  broker_qos_2: "QoS 2 (Exactly once)"
+  broker_name_required: "Broker name is required."
+  broker_host_required: "Broker host is required."
+  broker_port_invalid: "Invalid port: {port} (must be an integer between 1 and 65535)."
+  broker_auth_pair: "Broker username and password must both be provided or both left blank."
   save_and_continue: "Save & Continue"
   quit: "Quit"
   need_ai_or_broker: "Configure at least one complete AI Bot or MQTT Broker."
