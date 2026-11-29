@@ -124,18 +124,12 @@ Launch the application—on the first run, the interactive **TUI Setup Wizard** 
 uv run termi-smart-chat
 ```
 
-```mermaid
-flowchart LR
-    A["uv run termi-smart-chat"] --> B{"First Run / No Config?"}
-    B -- Yes --> C["TUI Setup Wizard"]
-    C --> D1["Pure AI Mode<br/>(API Key only, no Broker)"]
-    C --> D2["AI + MQTT Mode<br/>(E2EE Chat + AI Bots)"]
-    D1 --> E["Save config/config.yaml"]
-    D2 --> E
-    B -- No --> F["Unlock Local Keystore"]
-    E --> F
-    F --> G["Start"]
-```
+1. **Choose a mode** in the interactive **TUI Setup Wizard**:
+   - **Pure AI Mode**: Enter an LLM API key only (no MQTT Broker required).
+   - **AI + MQTT Mode**: Configure your MQTT Broker (and optional AI Bot) for E2EE chat.
+2. **Save configuration**: Settings are validated and saved to `config/config.yaml` automatically.
+3. **Create or unlock your local account**: Enter a local username and password (used only to unlock your local encrypted keystore; never stored or uploaded).
+4. **Start chatting**: Talk with AI Bots right away, or pair contacts via signed invites and a 32-byte PSK.
 
 Useful CLI flags:
 

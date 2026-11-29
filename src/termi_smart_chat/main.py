@@ -218,3 +218,4 @@ def _run_app(root: Path, show_log: bool, *, force_setup: bool = False) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

@@ -124,18 +124,12 @@ uv sync
 uv run termi-smart-chat
 ```
 
-```mermaid
-flowchart LR
-    A["uv run termi-smart-chat"] --> B{"首次启动 / 缺少配置？"}
-    B -- 是 --> C["交互式 TUI 配置向导"]
-    C --> D1["纯 AI 模式<br/>（仅填 API Key，免 Broker）"]
-    C --> D2["AI + MQTT 模式<br/>（端到端加密聊天 + AI Bots）"]
-    D1 --> E["保存 config/config.yaml"]
-    D2 --> E
-    B -- 否 --> F["解锁本机加密密钥库"]
-    E --> F
-    F --> G["开始"]
-```
+1. **选择使用模式**（首次启动自动进入交互式 **TUI 配置向导**）：
+   - **纯 AI 模式**：仅填写大模型 API Key，无需配置 MQTT Broker。
+   - **AI + MQTT 模式**：填写 MQTT Broker（及可选 AI Bot），启用端到端加密聊天。
+2. **保存配置**：向导自动校验并写入 `config/config.yaml`。
+3. **创建或解锁本地账号**：设置本机用户名与密码（仅用于解锁本机加密密钥库，永不落盘、不上传）。
+4. **开始使用**：立即与 AI Bots 对话，或通过签名邀请与 32 字节 PSK 建立端到端加密聊天。
 
 常用命令行参数：
 
