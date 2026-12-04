@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from urllib.parse import urlparse
 
 import openai
 from loguru import logger
@@ -13,6 +14,20 @@ from termi_smart_chat.config.llm_config import AIConfig, BotConfig, BotType
 from termi_smart_chat.util.logging import sanitize
 
 CONNECT_TIMEOUT = 10
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _build_openai_client(bot: BotConfig, ai: AIConfig) -> AsyncOpenAI:
+    timeout = openai.Timeout(ai.timeout_seconds, connect=CONNECT_TIMEOUT)
+    host = (urlparse(bot.base_url).hostname or "").lower()
+    http_client = openai.DefaultAsyncHttpxClient(trust_env=False, timeout=timeout) if host in _LOOPBACK_HOSTS else None
+    return AsyncOpenAI(
+        api_key=bot.api_key.get_secret_value(),
+        base_url=bot.base_url,
+        max_retries=0,
+        timeout=timeout,
+        http_client=http_client,
+    )
 
 
 def _chat_message(turn: ChatTurn) -> ChatCompletionMessageParam:
@@ -30,12 +45,7 @@ class OpenAIChatProvider(AIProvider):
         self._name = bot.name
         self._model = bot.model
         self._api_key = bot.api_key.get_secret_value()
-        self._client = AsyncOpenAI(
-            api_key=self._api_key,
-            base_url=bot.base_url,
-            max_retries=0,
-            timeout=openai.Timeout(ai.timeout_seconds, connect=CONNECT_TIMEOUT),
-        )
+        self._client = _build_openai_client(bot, ai)
 
     async def stream_chat(self, turns: list[ChatTurn]) -> AsyncIterator[str]:
         finished = False
@@ -91,8 +101,7 @@ def create_provider(bot: BotConfig, ai: AIConfig, *, search_config=None, context
     from termi_smart_chat.service.web_search import TavilyWebSearchClient
 
     search_config = search_config or WebSearchConfig()
-    client = AsyncOpenAI(api_key=bot.api_key.get_secret_value(), base_url=bot.base_url,
-                         max_retries=0, timeout=openai.Timeout(ai.timeout_seconds, connect=CONNECT_TIMEOUT))
+    client = _build_openai_client(bot, ai)
     transport_type = ResponsesTransport if bot.type == BotType.OPENAI_RESPONSES else ChatTransport
     tool = None
     if search_config.enabled and bot.web_search:

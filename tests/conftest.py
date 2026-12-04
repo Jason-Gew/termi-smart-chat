@@ -1,4 +1,5 @@
 import sys
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from termi_smart_chat.service import encryption
+
+
+@pytest.fixture(autouse=True)
+def _bypass_system_proxy_for_offline_tests(request, monkeypatch):
+    """非联网测试屏蔽宿主系统代理，避免 127.0.0.1 本地 FakeLLM 请求被系统代理劫持返回 502。"""
+    if request.node.get_closest_marker("network") is not None:
+        return
+    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost,::1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost,::1")
+    monkeypatch.setattr(urllib.request, "getproxies", lambda: {})
 
 
 @pytest.fixture(autouse=True)
