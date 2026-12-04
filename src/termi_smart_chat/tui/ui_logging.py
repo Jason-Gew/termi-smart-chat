@@ -1,6 +1,7 @@
 """Bounded, thread-safe diagnostic stream. Never touches Textual from a sink."""
 import re
 from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass
 from threading import Lock
 
@@ -50,13 +51,22 @@ class UiLogBuffer:
             # A diagnostic view must neither recurse into logging nor write to the TUI terminal.
             return
 
+    def add_secrets(self, secrets: Iterable[str]) -> None:
+        additions = [s for s in secrets if s]
+        if not additions:
+            return
+        with self._lock:
+            self._secrets = tuple(dict.fromkeys((*self._secrets, *additions)))
+
     def _store(self, message) -> None:
         record = message.record
         module = record["name"] or ""
         if not module.startswith("termi_smart_chat"):
             return
         text = record["message"]
-        for secret in self._secrets:
+        with self._lock:
+            active_secrets = self._secrets
+        for secret in active_secrets:
             text = text.replace(secret, "[redacted]")
         with self._lock:
             self.sequence += 1

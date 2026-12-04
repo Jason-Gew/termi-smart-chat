@@ -1,3 +1,4 @@
+import hashlib
 import os
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -29,7 +30,6 @@ from termi_smart_chat.util.filesystem import is_windows_platform, list_windows_d
 from termi_smart_chat.util.mentions import normalize_bot_alias
 from termi_smart_chat.util.open_path import open_path
 from termi_smart_chat.util.qr import save_qr_png
-from termi_smart_chat.util.time import utc_now
 
 
 class Dialog[T](ModalScreen[T | None]):
@@ -268,14 +268,20 @@ class InviteDialog(Dialog[None]):
         status.update(text)
         status.remove_class("-hidden")
 
+    def _qr_path(self) -> Path:
+        digest = hashlib.sha256(self._text.encode("utf-8")).hexdigest()[:12]
+        return self._save_dir / f"invite-{digest}.png"
+
     def _save_png(self) -> None:
-        path = None
+        path = self._qr_path()
         try:
-            path = save_qr_png(self._text, self._save_dir / f"invite-{utc_now().strftime('%Y%m%d%H%M%S%f')}.png")
-            self._set_status(t("dialog.saved", path=path))
+            reused = path.is_file() and path.stat().st_size > 0
+            if not reused:
+                path = save_qr_png(self._text, path)
+            self._set_status(t("dialog.qr_opened" if reused else "dialog.saved", path=path))
             open_path(path)
         except OSError:
-            self._set_status(t("upgrade.open_failed", path=path or "-"))
+            self._set_status(t("upgrade.open_failed", path=path))
 
     @on(Button.Pressed)
     def _pressed(self, event: Button.Pressed) -> None:

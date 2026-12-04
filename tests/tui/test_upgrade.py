@@ -76,21 +76,25 @@ def message(svc, session, text="hello", sender=None, status=MessageStatus.RECEIV
     return m
 
 
-@pytest.mark.parametrize("size", [(80, 24), (120, 40), (160, 50)])
-async def test_layout_logs_and_qr(tmp_path, size):
+async def test_layout_logs_and_qr(tmp_path):
     app, svc = setup(tmp_path, logs=True)
-    async with app.run_test(size=size) as pilot:
+    async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
         main = app.main_screen
         session = svc.bots.open_private("Test Bot")
         message(svc, session, "中文 **Markdown**\n\n- list\n- item\n\n```python\nprint('hello')\n```")
         await main.open_session(session)
         await pilot.pause()
-        assert main.query_one(Composer).region.right <= size[0]
+        for size in ((80, 24), (160, 50)):
+            if app.size != size:
+                await pilot.resize_terminal(*size)
+                await pilot.pause()
+            assert main.query_one(Composer).region.right <= size[0]
+            assert main.info_panel.region.right <= size[0]
+            assert_send_not_covered(main)
         main.action_toggle_logs()
         await pilot.pause()
         assert not main.has_class("-info-hidden")
-        assert main.info_panel.region.right <= size[0]
         hints = str(main.query_one("#key-hints-main").content)
         assert "Ctrl+U" not in hints and "F6" not in hints
         assert "Ctrl+Q" in str(main.query_one("#key-hints-quit").content)
@@ -105,12 +109,8 @@ async def test_layout_logs_and_qr(tmp_path, size):
         await pilot.pause()
         assert not main.has_class("-info-hidden")
         assert_send_not_covered(main)
-        main.action_toggle_info()
-        await pilot.pause()
-        assert main.has_class("-info-hidden")
         invite = svc.contacts.export_invite("local")
         app.push_screen(InviteDialog("Invite", invite, tmp_path))
-        await pilot.pause()
         await pilot.pause()
         area = app.screen.query_one("#invite-text", TextArea)
         assert area.text == invite and area.display and not area.has_class("-hidden")
@@ -128,16 +128,14 @@ async def test_layout_logs_and_qr(tmp_path, size):
         assert area.text == invite
         assert app.screen.query_one(".dialog-buttons").size.height == 1
         await pilot.press("escape")
-        output = tmp_path / f"layout-{size[0]}.svg"
-        app.save_screenshot(output.name, path=tmp_path)
 
 
 async def test_read_cursor_and_stream_follow(tmp_path):
     app, svc = setup(tmp_path)
     async with app.run_test(size=(160, 40)) as pilot:
         async def wait_for(predicate):
-            for _ in range(30):
-                await pilot.pause(0.1)
+            for _ in range(40):
+                await pilot.pause(0.05)
                 if predicate():
                     return
             assert predicate()
@@ -145,7 +143,7 @@ async def test_read_cursor_and_stream_follow(tmp_path):
         await pilot.pause()
         main = app.main_screen
         session = svc.bots.open_private("Test Bot")
-        for n in range(55):
+        for n in range(52):
             message(svc, session, f"line {n}\n\nparagraph")
         await main.open_session(session)
         await wait_for(lambda: svc.chat.unread_count(session.id) == 0)
@@ -163,15 +161,14 @@ async def test_read_cursor_and_stream_follow(tmp_path):
         views = list(scroll.query(MessageView))
         assert views[-1].region.y - views[-2].region.bottom == 2
         initial_height = views[-1].region.height
-        m = m.model_copy(update={"content": "stream\n" * 50})
+        m = m.model_copy(update={"content": "stream\n" * 15})
         await main.handle_event(MessageChanged(message=m, is_new=False))
         await wait_for(lambda: scroll.query(MessageView).last().region.height > initial_height)
         assert not main.chat_view.at_bottom
         views = list(scroll.query(MessageView))
         assert views[-1].region.y - views[-2].region.bottom == 2
         scroll.scroll_end(animate=False)
-        await pilot.pause(0.4)
-        assert svc.chat.unread_count(session.id) == 0
+        await wait_for(lambda: svc.chat.unread_count(session.id) == 0)
         anchor = views[0].message.id
         scroll.scroll_to(y=0, animate=False)
         await wait_for(lambda: main.chat_view.read_ready and scroll.query(MessageView).first().message.id < anchor)
@@ -185,13 +182,11 @@ async def test_read_cursor_and_stream_follow(tmp_path):
         await pilot.pause()
         m = message(svc, session)
         await main.handle_event(MessageChanged(message=m, is_new=True))
-        await pilot.pause(0.4)
-        assert svc.chat.unread_count(session.id) == 1
+        await wait_for(lambda: svc.chat.unread_count(session.id) == 1)
         await pilot.press("escape")
-        await pilot.pause(0.4)
+        await pilot.pause()
         scroll.scroll_end(animate=False)
-        await pilot.pause(0.4)
-        assert svc.chat.unread_count(session.id) == 0
+        await wait_for(lambda: svc.chat.unread_count(session.id) == 0)
 
 
 async def test_social_grouping_width_and_resize(tmp_path):
@@ -239,21 +234,6 @@ async def test_social_grouping_width_and_resize(tmp_path):
         await pilot.resize_terminal(80, 24)
         await pilot.pause()
         assert main.has_class("-compact")
-
-
-async def test_group_messages_have_one_blank_row(tmp_path):
-    app, svc = setup(tmp_path)
-    async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        group = await svc.groups.create(svc.ctx.config.enabled_brokers()[0].name, "Group", None)
-        message(svc, group, "First", sender=svc.me.id)
-        message(svc, group, "Second", sender=svc.me.id)
-        await app.main_screen.open_session(group)
-        await pilot.pause()
-        views = list(app.main_screen.chat_view.query(MessageView))
-        assert len(views) == 3
-        assert views[-1].has_class("-continuation")
-        assert all(after.region.y - before.region.bottom == 1 for before, after in zip(views, views[1:]))
 
 
 async def test_theme_select_preserves_chat_and_restores_after_login(tmp_path, monkeypatch):

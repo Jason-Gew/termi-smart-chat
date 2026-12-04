@@ -27,6 +27,7 @@ class AppSection(BaseModel):
     font_size: int | None = Field(default=None, ge=8, le=72)
     max_file_mb: int = Field(default=20, ge=1, le=100)
     notification_mode: NotificationMode = "bell"
+    enable_keystore: bool = False
     log_level: LogLevel = "INFO"
     log_dir: str = "log"
 

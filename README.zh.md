@@ -194,7 +194,7 @@ web_search:
 
 | 快捷键 | 功能 |
 |---|---|
-| `Enter` / `Shift+Enter`（`Ctrl+J`） | 发送消息 / 输入换行 |
+| `Enter` / `Shift+Enter` | 发送消息 / 输入换行 |
 | `Ctrl+N` / `Ctrl+Shift+N` | 新建私聊（导入邀请）/ 新建 AI 对话 |
 | `Ctrl+G` | 新建群聊（加密群或本地纯 AI 群） |
 | `Ctrl+K` | 全局搜索联系人、群聊、备注与 AI Bot |

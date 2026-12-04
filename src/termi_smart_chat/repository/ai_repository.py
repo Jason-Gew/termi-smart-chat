@@ -1,10 +1,10 @@
 """AI protocol, function call and search persistence. No database status enums."""
 from abc import ABC, abstractmethod
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import func, insert, select, update
 
 from termi_smart_chat.repository.tables import (
-    ai_function_call as calls, ai_invocation as invocations,
+    ai_context_summary as summaries, ai_function_call as calls, ai_invocation as invocations,
     ai_protocol_message as protocol, ai_web_search as searches,
 )
 from termi_smart_chat.util.id_generator import Snowflake
@@ -27,6 +27,15 @@ class AIContextRepository(ABC):
 
     @abstractmethod
     def recover(self) -> None: ...
+
+    @abstractmethod
+    def latest_summary(self, session_id: int, bot_name: str, *, after_message_id: int = 0) -> dict | None: ...
+
+    @abstractmethod
+    def save_summary(self, **values) -> int: ...
+
+    @abstractmethod
+    def summary_count(self, session_id: int, bot_name: str, *, after_message_id: int = 0) -> int: ...
 
 
 class ToolCallRepository(ABC):
@@ -124,3 +133,38 @@ class SqliteAIRepository(AIContextRepository, ToolCallRepository, WebSearchRepos
                 status="cancelled", updated_at=utc_now()))
             conn.execute(update(calls).where(calls.c.status.in_(["waiting", "running"])).values(
                 status="cancelled", error_code="process_interrupted", finished_at=utc_now(), updated_at=utc_now()))
+
+    def latest_summary(self, session_id: int, bot_name: str, *, after_message_id: int = 0) -> dict | None:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                select(summaries)
+                .where(
+                    summaries.c.session_id == session_id,
+                    summaries.c.bot_name == bot_name,
+                    summaries.c.covered_until_message_id > after_message_id,
+                )
+                .order_by(summaries.c.id.desc())
+                .limit(1)
+            ).mappings().first()
+            return dict(row) if row is not None else None
+
+    def save_summary(self, **values) -> int:
+        identifier = self.ids.next_id()
+        now = utc_now()
+        payload = {"id": identifier, "created_at": now, "updated_at": now, **values}
+        with self.engine.begin() as conn:
+            conn.execute(insert(summaries).values(**payload))
+        return identifier
+
+    def summary_count(self, session_id: int, bot_name: str, *, after_message_id: int = 0) -> int:
+        with self.engine.connect() as conn:
+            count = conn.execute(
+                select(func.count())
+                .select_from(summaries)
+                .where(
+                    summaries.c.session_id == session_id,
+                    summaries.c.bot_name == bot_name,
+                    summaries.c.covered_until_message_id > after_message_id,
+                )
+            ).scalar_one()
+            return int(count)

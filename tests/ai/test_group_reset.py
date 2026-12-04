@@ -14,7 +14,13 @@ from tests.ai.helpers import make_services
 
 @pytest.mark.parametrize("command", ["/new", "/new-chat", "/new-session"])
 @pytest.mark.parametrize("prefix", ["@", "/"])
-async def test_group_reset_is_durable_scoped_and_owner_only(tmp_path, monkeypatch, command, prefix):
+def test_group_reset_command_parser_accepts_all_aliases(command, prefix):
+    assert group_reset_target(f"{prefix}Fake Bot {command}") == "Fake Bot"
+    assert group_reset_target(f"{prefix}Fake Bot  {command}") == "Fake Bot"
+
+
+async def test_group_reset_is_durable_scoped_and_owner_only(tmp_path, monkeypatch):
+    prefix, command = "@", "/new"
     with FakeLLM() as llm:
         svc = make_services(tmp_path, llm.base_url, {"Fake Bot": "fake", "Other Bot": "fake"})
         bots = svc.bots

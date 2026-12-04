@@ -1,6 +1,6 @@
 [project]
 name = "termi-smart-chat"
-version = "0.1.2"
+version = "0.1.3"
 description = "End-2-End encrypted terminal chat, with AI assistance."
 
 requires-python = ">=3.14"
@@ -15,12 +15,13 @@ dependencies = [
     "sqlalchemy>=2.1.9",
     "pyyaml>=6.0.4",
     "pydantic>=2.14.4",
-    "pydantic-settings>=2.16.3",
+    "pydantic-settings>=2.16.4",
     "textual>=8.2.8",
-    "cryptography>=50.0.2",
-    "openai>=3.60.0",
+    "cryptography>=51.0.1",
+    "openai>=3.62.2",
+    "tiktoken>=0.11.0",
     "qrcode>=8.2",
-    "zxing-cpp>=3.2.0",
+    "zxing-cpp>=3.2.1",
     "pillow>=13.0.0",
     "tavily-python>=0.8.5",
 ]

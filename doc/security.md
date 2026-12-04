@@ -13,7 +13,7 @@ This document summarizes the cryptographic design, local key protection, and thr
 | **Group Session Key** | Random 32-byte symmetric key + `HKDF-SHA256` + 32-byte `PSK` | Owner rotates the group key on membership changes and distributes it to members over E2EE direct channels. |
 | **Payload Encryption** | `AES-256-GCM` | Authenticated encryption for text messages, file chunks, and group control payloads. |
 | **PSK Verification** | Encrypted `Ping` / `Pong` + 8-char Check Code | Confirms both sides configured the identical 32-byte PSK (`SHA-256("tsc/psk-check/v1" \|\| psk)`), without revealing the key. |
-| **Local Keystore** | `Argon2id` + `AES-256-GCM` (`key/<uuid>/keystore.enc`) | Encrypts local private keys, group keys, and PSKs at rest. Your login password never leaves the device and is never stored. |
+| **Local Keystore** | `Argon2id` + `AES-256-GCM` (`key/<uuid>/keystore.enc`) | Encrypts local private keys, group keys, PSKs, and (when `app.enable_keystore: true`) configured AI API keys, Tavily keys, and MQTT Broker passwords at rest. Your login password never leaves the device and is never stored. |
 | **Transport** | MQTT 5.0 over TLS (TCP or WebSockets, optional custom CA) | Zero-trust message relay with persistent sessions and local WAL (`data/journal.db`) for offline recovery. |
 
 ## Security Boundaries & Known Limitations
@@ -42,7 +42,7 @@ Please review these trade-offs when deciding how to deploy and use **termi-smart
 | **群聊会话密钥** | 32 字节随机群密钥 + `HKDF-SHA256` + 32 字节 `PSK` | 成员变动时由群主自动轮换群密钥，并通过点对点加密通道逐一分发。 |
 | **载荷加密** | `AES-256-GCM` | 对文本消息、加密文件分片及群控制载荷提供认证加密。 |
 | **PSK 握手核验** | 加密 `Ping` / `Pong` + 8 位校验码 | 通过 `SHA-256("tsc/psk-check/v1" \|\| psk)` 生成短校验码供双方带外口头核对，确认密钥一致且不泄露密钥本身。 |
-| **本机密钥库** | `Argon2id` + `AES-256-GCM`（`key/<uuid>/keystore.enc`） | 加密保存本机私钥、群密钥与 PSK；登录密码仅用于内存解锁，永不落盘、不入库、不上传。 |
+| **本机密钥库** | `Argon2id` + `AES-256-GCM`（`key/<uuid>/keystore.enc`） | 加密保存本机私钥、群密钥、PSK，以及启用 `app.enable_keystore: true` 时的 AI API Key、Tavily Key 与 MQTT Broker 密码；登录密码仅用于内存解锁，永不落盘、不入库、不上传。 |
 | **传输中继** | MQTT 5.0 over TLS（TCP / WebSockets，支持自定义 CA） | 零信任密文中继，结合 MQTT 5.0 持久会话与本地 WAL（`data/journal.db`）保障离线恢复。 |
 
 ## 安全边界与已知限制

@@ -16,6 +16,9 @@ login:
   password_hint: 密码提示（可选）
   password_hint_placeholder: 可不填，只保存在本机
   saved_hint: "提示：{hint}"
+  hint_button: "? 提示"
+  show_hint: "显示密码提示"
+  hide_hint: "隐藏密码提示"
 
 header:
   mqtt: "MQTT {connected}/{enabled}"
@@ -72,7 +75,7 @@ list:
 
 chat:
   group_counts: "{humans} 人，{bots} AI Bot"
-  placeholder: 输入消息（Enter 发送，Shift+Enter / Ctrl+J 换行）
+  placeholder: 输入消息（Enter 发送，Shift+Enter 换行）
   need_key: 请先设置密钥后才能发送
   send: 发送
   file: 文件
@@ -198,6 +201,7 @@ dialog:
   approve: 批准
   reject: 拒绝
   saved: "已保存到 {path}"
+  qr_opened: "已打开 {path}"
   copy: 复制
   invite_copied: 已复制邀请
   gen_qr: 生成二维码图片
@@ -376,6 +380,7 @@ error:
   unexpected: "意外错误：{error}"
   ai_timeout: 请求超时
   ai_interrupted: 连接中断
+  keystore_secret_missing: "KeyStore 中缺少部分配置密钥引用：{refs}，请在「配置设置」中重新填写。"
 
 ai:
   history_hint: "双击 / Enter 打开 · Del 删除"
@@ -399,10 +404,21 @@ ai:
   unsupported_reasoning: "此模型不支持所选推理强度"
   phase_thinking: "正在等待模型／思考中…"
   phase_searching: "正在搜索网页…"
+  phase_compacting: "正在压缩上下文…"
   phase_answering: "正在生成回答…"
+  compact: "压缩上下文 (/compact)"
+  compact_done: "上下文已压缩：覆盖 {count} 条早期消息，约 {before} → {after} tokens（策略：{strategy}）"
+  compact_nothing: "当前活跃上下文不足（至少保留最近 {min_keep} 条消息），无需压缩。"
+  compact_failed: "上下文压缩失败：{reason}"
   group_prompt: "你正在群聊「{group}」中，以 {bot} 的身份回答。"
   group_reset_done: "已在当前群聊中开启新对话，后续回答不再使用此前的上下文。"
   group_reset_denied: "只有此 Bot 拥有者可以开启新对话。"
+  group_compact_done: "已在当前群聊中压缩上下文：覆盖 {count} 条早期消息，约 {before} → {after} tokens（策略：{strategy}）。"
+  group_compact_denied: "只有此 Bot 拥有者可以压缩上下文。"
+  group_compact_nothing: "当前群聊活跃上下文不足（至少保留最近 {min_keep} 条消息），无需压缩。"
+  tokens_usage: "上下文约 {used} / {threshold} tokens（{percent}%）"
+  compaction_summary: "已压缩 {times} 次 · 累计覆盖 {covered} 条消息"
+  compaction_strategy: "压缩策略：{strategy}"
   truncated: "（内容过长，已截断）"
   incomplete: "（回答未完成）"
 
@@ -509,5 +525,13 @@ setup:
   edit_bot: "编辑 AI Bot"
   delete_bot: "删除 AI Bot"
   save_config: "保存配置"
+  enable_keystore: "使用本地 KeyStore 加密存储 API Key 与 Broker 密码（由登录密码保护）"
+  enable_keystore_hint: "开启后敏感凭据将加密写入 key/<uuid>/keystore.enc，config.yaml 仅保留 keystore:<ref> 引用；关闭则维持明文保存。"
+  secret_stored_placeholder: "已加密存于 KeyStore，留空保持不变"
+  reveal_secret: "查看"
+  reveal_secret_title: "验证登录密码以查看密钥"
+  secret_revealed: "当前存储的密钥值"
+  migrate_keystore: "迁移 {count} 项明文密钥到加密 KeyStore"
+  migrated_keystore: "已将 {count} 项明文密钥迁移至加密 KeyStore 并更新 config.yaml。"
   mention_notify_body: "{name} 在群聊中 @提到了你"
   new_msg_notify_body: "{name} 发来 {count} 条新消息"

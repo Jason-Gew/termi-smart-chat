@@ -1,4 +1,3 @@
-import asyncio
 from collections.abc import Callable
 from pathlib import Path
 
@@ -20,6 +19,7 @@ from termi_smart_chat.tui.screens.main import MainScreen
 from termi_smart_chat.tui.screens.setup import SetupResult, SetupScreen
 from termi_smart_chat.tui.theme_loader import register_themes
 from termi_smart_chat.tui.ui_logging import UiLogBuffer
+from termi_smart_chat.ui.lifecycle import AppSessionLifecycle
 from termi_smart_chat.util.logging import sanitize
 
 
@@ -68,19 +68,44 @@ class TermiChatApp(App):
         self.startup_widths: tuple[int, int] = (self.left_width, self.right_width)
         self.log_buffer: UiLogBuffer | None = log_buffer
         super().__init__()
-        self.ctx = ctx
+        self.lifecycle = AppSessionLifecycle(ctx)
         self._factory = factory
         self.setup_root = setup_root
         self.context_builder = context_builder
         self.services_builder = services_builder
         self.on_context_ready = on_context_ready
-        self.user: User | None = None
-        self.services: Services | None = None
         self.main_screen: MainScreen | None = None
         self.setup_exit_message: str | None = None
-        self._stopping = False
         self._themes_registered = False
         self.sink = AppEventSink(self)
+
+    @property
+    def ctx(self) -> AppContext | None:
+        return self.lifecycle.ctx
+
+    @ctx.setter
+    def ctx(self, value: AppContext | None) -> None:
+        self.lifecycle.ctx = value
+
+    @property
+    def user(self) -> User | None:
+        return self.lifecycle.user
+
+    @user.setter
+    def user(self, value: User | None) -> None:
+        self.lifecycle.user = value
+
+    @property
+    def services(self) -> Services | None:
+        return self.lifecycle.services
+
+    @services.setter
+    def services(self, value: Services | None) -> None:
+        self.lifecycle.services = value
+
+    @property
+    def pending_secrets(self):
+        return self.lifecycle.pending_secrets
 
     def get_css_variables(self) -> dict[str, str]:
         return {**super().get_css_variables(), "sidebar-left": str(self.left_width),
@@ -113,6 +138,8 @@ class TermiChatApp(App):
             self.exit()
             return
         config_path = result.config_path if isinstance(result, SetupResult) else result
+        if isinstance(result, SetupResult) and result.staged_secrets:
+            self.pending_secrets.stage(result.staged_secrets)
         if config_path is None or self.setup_root is None or self.context_builder is None:
             self.exit()
             return
@@ -159,17 +186,19 @@ class TermiChatApp(App):
 
     def _on_login(self, user: User | None) -> None:
         if user is None:
+            self.lifecycle.clear_pending_secrets()
             self.exit()
             return
-        self.user = user
-        if user.language:
-            i18n.load(user.language)
         if user.theme:
             self._apply_theme(user.theme)
         assert self._factory is not None
-        services = self._factory(user, self.sink)
+        services = self.lifecycle.complete_login(
+            user,
+            self._factory,
+            self.sink,
+            on_secrets_resolved=self.log_buffer.add_secrets if self.log_buffer is not None else None,
+        )
         screen = MainScreen(services, services.bots)
-        self.services = services
         self.main_screen = screen
         self.push_screen(screen)
         self.run_worker(services.start(), name="services-start")
@@ -183,15 +212,6 @@ class TermiChatApp(App):
         except Exception as e:  # noqa: BLE001 - UI refresh errors must not kill the app
             logger.exception("ui event failed: {}", sanitize(e))
 
-
     async def action_quit(self) -> None:
-        if not self._stopping:
-            self._stopping = True
-            if self.services is not None:
-                try:
-                    await asyncio.wait_for(self.services.stop(), 12)
-                except TimeoutError:
-                    logger.warning("services stop timed out")
-                except Exception as e:  # noqa: BLE001
-                    logger.warning("services stop failed: {}", sanitize(e))
+        await self.lifecycle.shutdown()
         self.exit()

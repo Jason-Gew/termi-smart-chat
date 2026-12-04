@@ -4,6 +4,7 @@ import hashlib
 import os
 import threading
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 from typing import override
 
@@ -55,6 +56,7 @@ class KeyStoreData(BaseModel):
     group_keys: dict[str, dict[str, B64Bytes]] = {}
     psk: dict[str, B64Bytes] = {}
     psk_confirmed: dict[str, bool] = {}
+    secrets: dict[str, str] = {}
 
 
 def _derive(password: str, kdf: KdfParams) -> bytes:
@@ -196,6 +198,56 @@ class FileKeyStore(KeyStore):
             data.psk_confirmed[session_uuid] = confirmed
             self._write()
 
+    @override
+    def is_unlocked(self) -> bool:
+        return self._data is not None
+
+    @override
+    def get_secret(self, key: str) -> str | None:
+        return self._require().secrets.get(key)
+
+    @override
+    def set_secret(self, key: str, value: str | None) -> None:
+        self.update_secrets({key: value})
+
+    @override
+    def update_secrets(self, updates: Mapping[str, str | None]) -> None:
+        if not updates:
+            return
+        with self._lock:
+            data = self._require()
+            changed = False
+            for key, value in updates.items():
+                slot = key.strip()
+                if not slot:
+                    continue
+                if value is None or value == "":
+                    if slot in data.secrets:
+                        del data.secrets[slot]
+                        changed = True
+                elif data.secrets.get(slot) != value:
+                    data.secrets[slot] = value
+                    changed = True
+            if changed:
+                self._write()
+
+    @override
+    def list_secret_keys(self) -> tuple[str, ...]:
+        return tuple(sorted(self._require().secrets))
+
+    @override
+    def reveal_secret(self, key: str, password: str) -> str | None:
+        with self._lock:
+            data = self._require()
+            assert self._user_uuid is not None
+            stored = KeyStoreFile.model_validate_json(self._path(self._user_uuid).read_bytes())
+            derived = _derive(password, stored.kdf)
+            try:
+                AESGCM(derived).decrypt(stored.nonce, stored.ciphertext, self._user_uuid.encode())
+            except InvalidTag:
+                raise AuthError("error.wrong_password") from None
+            return data.secrets.get(key)
+
     def _require(self) -> KeyStoreData:
         if self._data is None:
             raise AuthError("error.not_logged_in")
@@ -213,6 +265,8 @@ class FileKeyStore(KeyStore):
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
+        if os.name == "posix":
+            os.chmod(tmp, 0o600)
         os.replace(tmp, path)
 
 

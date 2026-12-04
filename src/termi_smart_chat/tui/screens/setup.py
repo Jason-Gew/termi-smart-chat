@@ -1,7 +1,8 @@
 """首次启动 TUI 引导向导与登录后应用内配置管理弹窗。"""
 
+import asyncio
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 # noinspection PyPackageRequirements
@@ -16,14 +17,27 @@ from textual.widgets.option_list import Option
 from termi_smart_chat import i18n
 from termi_smart_chat.config.app_config import AppPaths
 from termi_smart_chat.config.bootstrap import (
-    REQUIRED_INPUT, create_default_config, generate_client_id, load_raw_config, save_raw_config,
+    REQUIRED_INPUT, create_default_config, generate_client_id, load_raw_config,
 )
+from termi_smart_chat.config.secrets import is_keystore_ref, parse_keystore_ref
 from termi_smart_chat.i18n import t
 from termi_smart_chat.model import constant
+from termi_smart_chat.model.exception import DomainError
+from termi_smart_chat.service.base import KeyStore
 from termi_smart_chat.tui.cjk_compositor import CjkSafeCompositor
-from termi_smart_chat.tui.screens.dialogs import Dialog, FilePickerDialog
-
-_STANDARD_MQTT_PORTS = frozenset({"1883", "8883", "8083", "8084"})
+from termi_smart_chat.tui.screens.dialogs import Dialog, FilePickerDialog, FormDialog, FormField
+from termi_smart_chat.ui.config_controller import (
+    STANDARD_MQTT_PORTS as _STANDARD_MQTT_PORTS,
+    ConfigEditorController,
+    build_bot_payload as _build_bot_payload,
+    build_broker_payload as _build_broker_payload,
+    clean_path_input as _clean_path_input,
+    clean_placeholder as _clean_placeholder,
+    coerce_qos as _coerce_qos,
+    default_port as _default_port,
+    format_picked_path as _format_picked_path,
+    save_setup_wizard_config,
+)
 
 
 @dataclass(frozen=True)
@@ -34,6 +48,7 @@ class SetupResult:
     manual_edit: bool = False
     language: str = constant.EN_US
     template_created: bool = False
+    staged_secrets: dict[str, str] = field(default_factory=dict)
 
 
 class ConfigSettingsResult(TypedDict):
@@ -41,39 +56,7 @@ class ConfigSettingsResult(TypedDict):
     restart_required: bool
     notification_mode: constant.NotificationMode
     max_file_mb: int
-
-
-def _clean_placeholder(value: Any) -> str:
-    text = "" if value is None else str(value)
-    return "" if REQUIRED_INPUT in text else text
-
-
-def _clean_path_input(raw: str) -> str | None:
-    cleaned = raw.strip().strip('"').strip("'").strip()
-    return cleaned or None
-
-
-def _format_picked_path(picked: Path, root: Path | None) -> str:
-    if root is not None:
-        try:
-            return str(picked.resolve().relative_to(root.resolve()))
-        except ValueError:
-            pass
-    return str(picked)
-
-
-def _default_port(transport: str, tls: bool) -> int:
-    if transport == "websockets":
-        return 8084 if tls else 8083
-    return 8883 if tls else 1883
-
-
-def _coerce_qos(value: Any) -> int:
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return 1
-    return parsed if parsed in (1, 2) else 1
+    enable_keystore: bool
 
 
 def _qos_options() -> list[tuple[str, int]]:
@@ -81,64 +64,6 @@ def _qos_options() -> list[tuple[str, int]]:
         (t("setup.broker_qos_1"), 1),
         (t("setup.broker_qos_2"), 2),
     ]
-
-
-def _build_broker_payload(
-    *,
-    base: dict[str, Any] | None,
-    raw_name: str,
-    raw_host: str,
-    raw_port: str,
-    transport: str,
-    raw_ws_path: str,
-    tls: bool,
-    raw_ca_certs: str,
-    raw_username: str,
-    raw_password: str,
-    raw_client_id: str,
-    raw_qos: Any,
-    fallback_name: str | None = None,
-) -> dict[str, Any]:
-    """统一校验并构建 Broker 配置字典，供首次向导与设置弹窗复用。"""
-    name = raw_name.strip() or (fallback_name or "")
-    if not name:
-        raise ValueError(t("setup.broker_name_required"))
-    host = raw_host.strip()
-    if not host:
-        raise ValueError(t("setup.broker_host_required"))
-    port_text = raw_port.strip()
-    try:
-        port = int(port_text)
-    except ValueError:
-        raise ValueError(t("setup.broker_port_invalid", port=port_text)) from None
-    if not 1 <= port <= 65535:
-        raise ValueError(t("setup.broker_port_invalid", port=port_text))
-
-    username = raw_username.strip() or None
-    password = raw_password or None
-    if (username is None) != (password is None):
-        raise ValueError(t("setup.broker_auth_pair"))
-
-    source = base or {}
-    result = deepcopy(source)
-    result.update({
-        "name": name,
-        "enabled": bool(source.get("enabled", True)),
-        "host": host,
-        "port": port,
-        "transport": transport if transport in ("tcp", "websockets") else "tcp",
-        "ws_path": raw_ws_path.strip() or str(source.get("ws_path") or "/mqtt"),
-        "tls": bool(tls),
-        "ca_certs": _clean_path_input(raw_ca_certs) if tls else None,
-        "username": username,
-        "password": password,
-        "client_id": raw_client_id.strip() or None,
-        "topic_prefix": str(source.get("topic_prefix") or "tsc"),
-        "qos": _coerce_qos(raw_qos),
-        "keepalive_seconds": int(source.get("keepalive_seconds") or 30),
-        "session_expiry_hours": int(source.get("session_expiry_hours") or 168),
-    })
-    return result
 
 
 class SetupScreen(Screen[SetupResult | None]):
@@ -155,6 +80,11 @@ class SetupScreen(Screen[SetupResult | None]):
         app_section = self.raw_template.get("app") if isinstance(self.raw_template.get("app"), dict) else {}
         existing_lang = str(app_section.get("language") or "")
         self.language: str = existing_lang if existing_lang in i18n.LANGUAGES else constant.EN_US
+        self.enable_keystore: bool = (
+            bool(app_section.get("enable_keystore", False))
+            if self._has_existing_file and "enable_keystore" in app_section
+            else True
+        )
         self.mode: Literal["pure_ai", "full"] = "pure_ai" if initial_mode == "pure_ai" else "full"
 
         brokers = self.raw_template.get("brokers") or []
@@ -163,6 +93,10 @@ class SetupScreen(Screen[SetupResult | None]):
             not broker or REQUIRED_INPUT in str(broker.get("host") or "")
         )
         self._initial_broker: dict[str, Any] = {} if self._broker_is_template else deepcopy(broker)
+        raw_broker_pwd = self._initial_broker.get("password")
+        self._existing_broker_pwd_ref: str | None = (
+            str(raw_broker_pwd).strip() if is_keystore_ref(raw_broker_pwd) else None
+        )
         self._initial_client_id = (
             generate_client_id()
             if self._broker_is_template
@@ -173,7 +107,11 @@ class SetupScreen(Screen[SetupResult | None]):
 
         bots = self.raw_template.get("ai", {}).get("bots") or []
         bot = bots[0] if bots and isinstance(bots[0], dict) else {}
-        self._has_real_bot = self._has_existing_file and bool(_clean_placeholder(bot.get("api_key")))
+        raw_bot_key = bot.get("api_key")
+        self._existing_bot_key_ref: str | None = (
+            str(raw_bot_key).strip() if is_keystore_ref(raw_bot_key) else None
+        )
+        self._has_real_bot = self._has_existing_file and bool(_clean_placeholder(raw_bot_key))
 
     def compose(self) -> ComposeResult:
         with Center(id="setup-center"):
@@ -235,7 +173,8 @@ class SetupScreen(Screen[SetupResult | None]):
         broker_ws_path = str(broker.get("ws_path") or "/mqtt")
         broker_ca_certs = _clean_placeholder(broker.get("ca_certs"))
         broker_username = _clean_placeholder(broker.get("username"))
-        broker_password = _clean_placeholder(broker.get("password"))
+        broker_password = "" if self._existing_broker_pwd_ref else _clean_placeholder(broker.get("password"))
+        broker_password_placeholder = t("setup.secret_stored_placeholder") if self._existing_broker_pwd_ref else ""
         broker_qos = _coerce_qos(broker.get("qos", 1))
         self._last_transport = broker_transport
         self._last_tls = broker_tls
@@ -305,7 +244,12 @@ class SetupScreen(Screen[SetupResult | None]):
                             yield Input(value=broker_username, id="setup-broker-username")
                         with VerticalGroup(classes="setup-col-last"):
                             yield Label(t("setup.broker_password"), classes="field-label")
-                            yield Input(value=broker_password, password=True, id="setup-broker-password")
+                            yield Input(
+                                value=broker_password,
+                                placeholder=broker_password_placeholder,
+                                password=True,
+                                id="setup-broker-password",
+                            )
 
                     yield Label(t("setup.broker_client_id"), classes="field-label")
                     with Horizontal(classes="setup-inline-row"):
@@ -359,7 +303,13 @@ class SetupScreen(Screen[SetupResult | None]):
                     id="setup-bot-url",
                 )
                 yield Label(t("setup.bot_api_key"), classes="field-label")
-                yield Input(value=_clean_placeholder(bot.get("api_key")), password=True, id="setup-bot-key")
+                bot_key_val = "" if self._existing_bot_key_ref else _clean_placeholder(bot.get("api_key"))
+                bot_key_ph = t("setup.secret_stored_placeholder") if self._existing_bot_key_ref else ""
+                yield Input(value=bot_key_val, placeholder=bot_key_ph, password=True, id="setup-bot-key")
+
+            with VerticalGroup(id="setup-keystore-section", classes="setup-section"):
+                yield Checkbox(t("setup.enable_keystore"), self.enable_keystore, id="setup-enable-keystore")
+                yield Static(t("setup.enable_keystore_hint"), classes="dialog-hint")
 
             yield Label("", id="setup-error", classes="dialog-error", markup=False)
             with Horizontal(classes="dialog-buttons"):
@@ -456,12 +406,19 @@ class SetupScreen(Screen[SetupResult | None]):
         data = deepcopy(self.raw_template)
         data.setdefault("app", {})
         data["app"]["language"] = self.language
+        if self.query("#setup-enable-keystore"):
+            self.enable_keystore = bool(self.query_one("#setup-enable-keystore", Checkbox).value)
+        data["app"]["enable_keystore"] = self.enable_keystore
         data.setdefault("presence", {})
         data.setdefault("ai", {})
         data.setdefault("web_search", {"enabled": False, "provider": "tavily", "tavily": {"api_key": ""}})
 
         brokers: list[dict[str, Any]] = []
         if self.mode == "full":
+            raw_username = self.query_one("#setup-broker-username", Input).value
+            raw_password = self.query_one("#setup-broker-password", Input).value
+            if not raw_password and raw_username.strip() and self._existing_broker_pwd_ref:
+                raw_password = self._existing_broker_pwd_ref
             broker_dict = _build_broker_payload(
                 base=self._initial_broker,
                 raw_name=self.query_one("#setup-broker-name", Input).value,
@@ -471,8 +428,8 @@ class SetupScreen(Screen[SetupResult | None]):
                 raw_ws_path=self.query_one("#setup-broker-ws-path", Input).value,
                 tls=self.query_one("#setup-broker-tls", Checkbox).value,
                 raw_ca_certs=self.query_one("#setup-broker-ca-certs", Input).value,
-                raw_username=self.query_one("#setup-broker-username", Input).value,
-                raw_password=self.query_one("#setup-broker-password", Input).value,
+                raw_username=raw_username,
+                raw_password=raw_password,
                 raw_client_id=self.query_one("#setup-broker-client-id", Input).value,
                 raw_qos=self.query_one("#setup-broker-qos", Select).value,
                 fallback_name="my-broker",
@@ -486,6 +443,9 @@ class SetupScreen(Screen[SetupResult | None]):
         )
         bots: list[dict[str, Any]] = []
         if include_ai:
+            raw_bot_key = self.query_one("#setup-bot-key", Input).value.strip()
+            if not raw_bot_key and self._existing_bot_key_ref:
+                raw_bot_key = self._existing_bot_key_ref
             bots.append({
                 "name": self.query_one("#setup-bot-name", Input).value.strip(),
                 "type": str(self.query_one("#setup-bot-type", Select).value),
@@ -493,7 +453,7 @@ class SetupScreen(Screen[SetupResult | None]):
                 "web_search": False,
                 "base_url": self.query_one("#setup-bot-url", Input).value.strip(),
                 "model": self.query_one("#setup-bot-model", Input).value.strip(),
-                "api_key": self.query_one("#setup-bot-key", Input).value.strip(),
+                "api_key": raw_bot_key,
                 "system_prompt": None,
             })
         data["ai"]["bots"] = bots
@@ -544,17 +504,26 @@ class SetupScreen(Screen[SetupResult | None]):
 
     def save_and_continue(self) -> None:
         error = self.query_one("#setup-error", Label)
+        error.update("")
         try:
             payload = self.build_config_dict()
-            save_raw_config(self.paths.config_file, payload)
+            staged_secrets = save_setup_wizard_config(
+                self.paths.config_file,
+                payload,
+                existing_raw=self.raw_template,
+                enable_keystore=self.enable_keystore,
+            )
         except Exception as exc:  # noqa: BLE001 - show validation detail in wizard
             error.update(str(exc).splitlines()[0][:140])
+            if self.query("#setup-box"):
+                self.query_one("#setup-box", VerticalScroll).scroll_end(animate=False)
             return
         self.dismiss(
             SetupResult(
                 config_path=self.paths.config_file,
                 manual_edit=False,
                 language=self.language,
+                staged_secrets=staged_secrets,
             )
         )
 
@@ -568,12 +537,16 @@ class BrokerEditDialog(Dialog[dict[str, Any]]):
         initial: dict[str, Any] | None = None,
         *,
         root: Path | None = None,
+        keystore: KeyStore | None = None,
     ) -> None:
         super().__init__()
         self.dialog_title = title
         self._is_new = initial is None
         self.initial = deepcopy(initial or {})
         self.root = root.resolve() if root is not None else None
+        self._keystore = keystore
+        raw_pwd = self.initial.get("password")
+        self._stored_password_ref: str | None = str(raw_pwd).strip() if is_keystore_ref(raw_pwd) else None
         self._default_client_id = (
             generate_client_id() if self._is_new else str(self.initial.get("client_id") or "")
         )
@@ -645,11 +618,18 @@ class BrokerEditDialog(Dialog[dict[str, Any]]):
                     yield Input(value="" if item.get("username") is None else str(item.get("username")), id="broker-username")
                 with VerticalGroup(classes="setup-col-last"):
                     yield Label(t("setup.broker_password"), classes="field-label")
-                    yield Input(
-                        value="" if item.get("password") is None else str(item.get("password")),
-                        password=True,
-                        id="broker-password",
-                    )
+                    pwd_value = "" if self._stored_password_ref else ("" if item.get("password") is None else str(item.get("password")))
+                    pwd_ph = t("setup.secret_stored_placeholder") if self._stored_password_ref else ""
+                    with Horizontal(classes="setup-inline-row"):
+                        yield Input(
+                            value=pwd_value,
+                            placeholder=pwd_ph,
+                            password=True,
+                            id="broker-password",
+                            classes="setup-inline-input",
+                        )
+                        if self._stored_password_ref and self._keystore and self._keystore.is_unlocked():
+                            yield Button(t("setup.reveal_secret"), id="broker-reveal-password", classes="setup-inline-btn")
 
             yield Label(t("setup.broker_client_id"), classes="field-label")
             with Horizontal(classes="setup-inline-row"):
@@ -722,6 +702,30 @@ class BrokerEditDialog(Dialog[dict[str, Any]]):
             self.query_one("#broker-ca-certs", Input).value = _format_picked_path(picked, self.root)
             self.query_one("#broker-error", Label).update("")
 
+    @work
+    async def _reveal_password(self) -> None:
+        slot = parse_keystore_ref(self._stored_password_ref)
+        if not slot or self._keystore is None:
+            return
+        values = await self.app.push_screen_wait(FormDialog(
+            t("setup.reveal_secret_title"),
+            [FormField("password", t("dialog.login_password"), password=True)],
+            t("dialog.confirm"),
+        ))
+        if not values:
+            return
+        try:
+            secret = await asyncio.to_thread(self._keystore.reveal_secret, slot, values["password"])
+        except DomainError as exc:
+            self.query_one("#broker-error", Label).update(exc.message)
+            return
+        finally:
+            values.clear()
+        if secret is not None:
+            pwd_input = self.query_one("#broker-password", Input)
+            pwd_input.password = False
+            pwd_input.value = secret
+
     @on(Button.Pressed)
     def handle_button(self, event: Button.Pressed) -> None:
         event.stop()
@@ -733,10 +737,17 @@ class BrokerEditDialog(Dialog[dict[str, Any]]):
         if button_id == "broker-ca-browse":
             self._browse_ca_certs()
             return
+        if button_id == "broker-reveal-password":
+            self._reveal_password()
+            return
         if button_id != "ok":
             self.dismiss(None)
             return
         try:
+            raw_username = self.query_one("#broker-username", Input).value
+            raw_password = self.query_one("#broker-password", Input).value
+            if not raw_password and raw_username.strip() and self._stored_password_ref:
+                raw_password = self._stored_password_ref
             result = _build_broker_payload(
                 base=self.initial,
                 raw_name=self.query_one("#broker-name", Input).value,
@@ -746,8 +757,8 @@ class BrokerEditDialog(Dialog[dict[str, Any]]):
                 raw_ws_path=self.query_one("#broker-ws-path", Input).value,
                 tls=self.query_one("#broker-tls", Checkbox).value,
                 raw_ca_certs=self.query_one("#broker-ca-certs", Input).value,
-                raw_username=self.query_one("#broker-username", Input).value,
-                raw_password=self.query_one("#broker-password", Input).value,
+                raw_username=raw_username,
+                raw_password=raw_password,
                 raw_client_id=self.query_one("#broker-client-id", Input).value,
                 raw_qos=self.query_one("#broker-qos", Select).value,
             )
@@ -760,10 +771,19 @@ class BrokerEditDialog(Dialog[dict[str, Any]]):
 class BotEditDialog(Dialog[dict[str, Any]]):
     """新增或编辑单个 AI Bot 配置项。"""
 
-    def __init__(self, title: str, initial: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        title: str,
+        initial: dict[str, Any] | None = None,
+        *,
+        keystore: KeyStore | None = None,
+    ) -> None:
         super().__init__()
         self.dialog_title = title
         self.initial = deepcopy(initial or {})
+        self._keystore = keystore
+        raw_key = self.initial.get("api_key")
+        self._stored_key_ref: str | None = str(raw_key).strip() if is_keystore_ref(raw_key) else None
 
     def compose(self) -> ComposeResult:
         item = self.initial
@@ -781,52 +801,106 @@ class BotEditDialog(Dialog[dict[str, Any]]):
             yield Label(t("setup.bot_model"), classes="field-label")
             yield Input(value=str(item.get("model") or ""), id="bot-model")
             yield Label(t("setup.bot_api_key"), classes="field-label")
-            yield Input(value=str(item.get("api_key") or ""), password=True, id="bot-key")
+            key_val = "" if self._stored_key_ref else str(item.get("api_key") or "")
+            key_ph = t("setup.secret_stored_placeholder") if self._stored_key_ref else ""
+            with Horizontal(classes="setup-inline-row"):
+                yield Input(value=key_val, placeholder=key_ph, password=True, id="bot-key", classes="setup-inline-input")
+                if self._stored_key_ref and self._keystore and self._keystore.is_unlocked():
+                    yield Button(t("setup.reveal_secret"), id="bot-reveal-key", classes="setup-inline-btn")
+            yield Label("", id="bot-error", classes="dialog-error", markup=False)
             with Horizontal(classes="dialog-buttons"):
                 yield Button(t("dialog.ok"), id="ok", variant="primary")
                 yield Button(t("dialog.cancel"), id="cancel")
 
+    @work
+    async def _reveal_key(self) -> None:
+        slot = parse_keystore_ref(self._stored_key_ref)
+        if not slot or self._keystore is None:
+            return
+        values = await self.app.push_screen_wait(FormDialog(
+            t("setup.reveal_secret_title"),
+            [FormField("password", t("dialog.login_password"), password=True)],
+            t("dialog.confirm"),
+        ))
+        if not values:
+            return
+        try:
+            secret = await asyncio.to_thread(self._keystore.reveal_secret, slot, values["password"])
+        except DomainError as exc:
+            self.query_one("#bot-error", Label).update(exc.message)
+            return
+        finally:
+            values.clear()
+        if secret is not None:
+            key_input = self.query_one("#bot-key", Input)
+            key_input.password = False
+            key_input.value = secret
+
     @on(Button.Pressed)
     def handle_button(self, event: Button.Pressed) -> None:
         event.stop()
+        if event.button.id == "bot-reveal-key":
+            self._reveal_key()
+            return
         if event.button.id != "ok":
             self.dismiss(None)
             return
-        result = deepcopy(self.initial)
-        result.update({
-            "name": self.query_one("#bot-name", Input).value.strip(),
-            "type": str(self.query_one("#bot-type", Select).value),
-            "compatibility": str(self.query_one("#bot-compat", Select).value),
-            "web_search": bool(self.initial.get("web_search", False)),
-            "base_url": self.query_one("#bot-url", Input).value.strip(),
-            "model": self.query_one("#bot-model", Input).value.strip(),
-            "api_key": self.query_one("#bot-key", Input).value.strip(),
-            "system_prompt": self.initial.get("system_prompt"),
-        })
+        raw_key = self.query_one("#bot-key", Input).value.strip()
+        if not raw_key and self._stored_key_ref:
+            raw_key = self._stored_key_ref
+        result = _build_bot_payload(
+            base=self.initial,
+            raw_name=self.query_one("#bot-name", Input).value,
+            bot_type=str(self.query_one("#bot-type", Select).value),
+            compatibility=str(self.query_one("#bot-compat", Select).value),
+            raw_base_url=self.query_one("#bot-url", Input).value,
+            raw_model=self.query_one("#bot-model", Input).value,
+            raw_api_key=raw_key,
+        )
         self.dismiss(result)
 
 
 class ConfigSettingsDialog(Dialog[ConfigSettingsResult]):
     """登录后应用内配置管理：修改通知偏好（即时生效）以及 Broker / AI Bots（写入 config.yaml，重启生效）。"""
 
-    def __init__(self, config_file: Path, initial_tab: str = "general") -> None:
+    def __init__(
+        self,
+        config_file: Path,
+        initial_tab: str = "general",
+        *,
+        keystore: KeyStore | None = None,
+    ) -> None:
         super().__init__()
         self.config_file = config_file
+        self.keystore = keystore
         self.active_tab = initial_tab if initial_tab in ("general", "brokers", "bots") else "general"
-        self.raw_data = load_raw_config(config_file)
-        self.original_brokers = deepcopy(self.raw_data.get("brokers") or [])
-        self.original_bots = deepcopy(self.raw_data.get("ai", {}).get("bots") or [])
-        self.brokers: list[dict[str, Any]] = deepcopy(self.original_brokers)
-        self.bots: list[dict[str, Any]] = deepcopy(self.original_bots)
+        self.controller = ConfigEditorController(config_file, keystore=keystore)
+
+    @property
+    def raw_data(self) -> dict[str, Any]:
+        return self.controller.raw_data
+
+    @property
+    def enable_keystore(self) -> bool:
+        return self.controller.enable_keystore
+
+    @property
+    def brokers(self) -> list[dict[str, Any]]:
+        return self.controller.brokers
+
+    @property
+    def bots(self) -> list[dict[str, Any]]:
+        return self.controller.bots
 
     def compose(self) -> ComposeResult:
-        app_section = self.raw_data.get("app") or {}
+        app_section = self.controller.app_section
         notify_options = [
             (t("setup.notify_mode_none"), constant.NOTIFY_MODE_NONE),
             (t("setup.notify_mode_bell"), constant.NOTIFY_MODE_BELL),
             (t("setup.notify_mode_osc"), constant.NOTIFY_MODE_OSC),
             (t("setup.notify_mode_both"), constant.NOTIFY_MODE_BOTH),
         ]
+        plaintext_count = self.controller.plaintext_secret_count()
         with Vertical(classes="dialog -wide -config"):
             yield Label(t("setup.config_title"), classes="dialog-title")
             with Horizontal(id="config-tabs"):
@@ -840,6 +914,10 @@ class ConfigSettingsDialog(Dialog[ConfigSettingsResult]):
                              allow_blank=False, id="cfg-notify-mode")
                 yield Label(t("setup.max_file_mb"), classes="field-label")
                 yield Input(value=str(app_section.get("max_file_mb") or 20), id="cfg-max-file-mb")
+                yield Checkbox(t("setup.enable_keystore"), self.enable_keystore, id="cfg-enable-keystore")
+                yield Static(t("setup.enable_keystore_hint"), classes="dialog-hint")
+                if self.controller.can_migrate():
+                    yield Button(t("setup.migrate_keystore", count=plaintext_count), id="cfg-migrate-keystore")
 
             with Vertical(id="cfg-pane-brokers", classes="-hidden"):
                 yield OptionList(id="cfg-broker-list")
@@ -924,15 +1002,35 @@ class ConfigSettingsDialog(Dialog[ConfigSettingsResult]):
             if isinstance(index, int) and 0 <= index < len(self.bots):
                 self.bots.pop(index)
                 self.refresh_lists()
+        elif button_id == "cfg-migrate-keystore":
+            self._migrate_keystore_secrets()
         elif button_id == "cfg-save":
             self.save_settings()
+
+    def _migrate_keystore_secrets(self) -> None:
+        if not self.controller.can_migrate():
+            return
+        error = self.query_one("#cfg-error", Label)
+        try:
+            count = self.controller.migrate_plaintext_to_keystore()
+        except Exception as exc:  # noqa: BLE001 - show migration error cleanly
+            error.update(str(exc).splitlines()[0][:140])
+            return
+        if self.query("#cfg-enable-keystore"):
+            self.query_one("#cfg-enable-keystore", Checkbox).value = True
+        if self.query("#cfg-migrate-keystore"):
+            self.query_one("#cfg-migrate-keystore").add_class("-hidden")
+        self.refresh_lists()
+        self.app.notify(t("setup.migrated_keystore", count=count))
 
     @work
     async def edit_broker(self, index: int | None) -> None:
         title = t("setup.add_broker") if index is None else t("setup.edit_broker")
         initial = None if index is None else self.brokers[index]
         root = self.config_file.resolve().parents[1]
-        result = await self.app.push_screen_wait(BrokerEditDialog(title, initial, root=root))
+        result = await self.app.push_screen_wait(
+            BrokerEditDialog(title, initial, root=root, keystore=self.keystore)
+        )
         if result is None:
             return
         if index is None:
@@ -945,7 +1043,7 @@ class ConfigSettingsDialog(Dialog[ConfigSettingsResult]):
     async def edit_bot(self, index: int | None) -> None:
         title = t("setup.add_bot") if index is None else t("setup.edit_bot")
         initial = None if index is None else self.bots[index]
-        result = await self.app.push_screen_wait(BotEditDialog(title, initial))
+        result = await self.app.push_screen_wait(BotEditDialog(title, initial, keystore=self.keystore))
         if result is None:
             return
         if index is None:
@@ -957,28 +1055,18 @@ class ConfigSettingsDialog(Dialog[ConfigSettingsResult]):
     def save_settings(self) -> None:
         error = self.query_one("#cfg-error", Label)
         try:
-            max_file = int(self.query_one("#cfg-max-file-mb", Input).value.strip())
-        except ValueError:
-            error.update("max_file_mb must be an integer")
-            return
-        raw_notify_mode = str(self.query_one("#cfg-notify-mode", Select).value)
-        notify_mode = constant.NOTIFICATION_MODES.get(raw_notify_mode, constant.NOTIFY_MODE_BELL)
-        payload = deepcopy(self.raw_data)
-        payload.setdefault("app", {})
-        payload["app"]["notification_mode"] = notify_mode
-        payload["app"]["max_file_mb"] = max_file
-        payload["brokers"] = self.brokers
-        payload.setdefault("ai", {})
-        payload["ai"]["bots"] = self.bots
-        try:
-            save_raw_config(self.config_file, payload)
+            outcome = self.controller.save(
+                raw_notify_mode=str(self.query_one("#cfg-notify-mode", Select).value),
+                raw_max_file_mb=self.query_one("#cfg-max-file-mb", Input).value,
+                enable_keystore=bool(self.query_one("#cfg-enable-keystore", Checkbox).value),
+            )
         except Exception as exc:  # noqa: BLE001 - show validation detail in dialog
             error.update(str(exc).splitlines()[0][:140])
             return
-        restart_required = (self.brokers != self.original_brokers) or (self.bots != self.original_bots)
         self.dismiss({
             "saved": True,
-            "restart_required": restart_required,
-            "notification_mode": notify_mode,
-            "max_file_mb": max_file,
+            "restart_required": outcome.restart_required,
+            "notification_mode": outcome.notification_mode,
+            "max_file_mb": outcome.max_file_mb,
+            "enable_keystore": outcome.enable_keystore,
         })

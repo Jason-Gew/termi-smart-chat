@@ -34,3 +34,13 @@ def test_tcss_uses_theme_variables_only():
                     re.search(rf"(?<![\w$-]){name}", value) for name in COLOR_NAMES):
                 offenders.append(f"{path.name}:{lineno}: {line.strip()}")
     assert offenders == []
+
+
+def test_ui_layer_is_framework_agnostic():
+    forbidden = re.compile(r"^\s*(?:from|import)\s+(?:textual|rich|PySide6|PyQt5|PyQt6)\b", re.MULTILINE)
+    offenders = []
+    for path in (SRC / "ui").rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        if forbidden.search(text):
+            offenders.append(str(path.relative_to(SRC)))
+    assert offenders == []

@@ -22,19 +22,12 @@ from termi_smart_chat.model.file_transfer import FileTransfer, TransferStatus
 from termi_smart_chat.model.message import Message, MessageStatus, MessageType
 from termi_smart_chat.tui.format import clean_text, clip_text, format_date, format_size, format_time, system_text
 from termi_smart_chat.tui.widgets.file_name import FileName
+from termi_smart_chat.ui.viewmodels import MentionCandidate, MessageInfo
 from termi_smart_chat.util.clipboard_image import parse_dropped_paths
 
 MENTION_RE = re.compile(r"(?:^|(?<=\s))@([^\s@]*)$")
 
 GROUP_GAP = timedelta(minutes=1)
-
-
-@dataclass(frozen=True)
-class MentionCandidate:
-    uuid: str
-    handle: str
-    label: str
-    search: str = ""
 
 
 class CopyableMarkdownFence(MarkdownFence):
@@ -65,17 +58,6 @@ class ChatMarkdown(Markdown):
     BLOCKS = {**Markdown.BLOCKS, "fence": CopyableMarkdownFence, "code_block": CopyableMarkdownFence}
 
 
-@dataclass
-class MessageInfo:
-    sender_name: str
-    is_self: bool
-    is_bot: bool
-    transfer: FileTransfer | None = None
-    reply_sender: str | None = None
-    reply_preview: str | None = None
-    reply_deleted: bool = False
-
-
 Describer = Callable[[Message], MessageInfo]
 
 
@@ -87,16 +69,18 @@ class AIProgress(Label):
     def __init__(self, **kwargs) -> None:
         super().__init__("", markup=False, **kwargs)
         self.phase = "idle"
+        self.label: str | None = None
         self._frame = 0
         self._timer = None
 
     def on_mount(self) -> None:
         self._timer = self.set_interval(0.15, self._advance, pause=self.phase == "idle")
 
-    def set_phase(self, phase: str) -> None:
-        if phase == self.phase:
+    def set_phase(self, phase: str, label: str | None = None) -> None:
+        if phase == self.phase and label == self.label:
             return
         self.phase = phase
+        self.label = label if phase != "idle" else None
         active = phase != "idle"
         self.set_class(not active, "-hidden")
         if self._timer is not None:
@@ -104,7 +88,11 @@ class AIProgress(Label):
         self._render_phase()
 
     def _render_phase(self) -> None:
-        self.update(f"{self.FRAMES[self._frame]} {t(f'ai.phase_{self.phase}')}" if self.phase != "idle" else "")
+        if self.phase == "idle":
+            self.update("")
+            return
+        prefix = f"{self.label} {constant.SYMBOL_MIDDLE_DOT} " if self.label else ""
+        self.update(f"{self.FRAMES[self._frame]} {prefix}{t(f'ai.phase_{self.phase}')}")
 
     def _advance(self) -> None:
         if self.phase != "idle":
@@ -206,11 +194,12 @@ class Composer(TextArea):
             if not self.read_only and self.text.strip():
                 self.post_message(self.Submitted(self.text))
             return
-        if event.key in (constant.KEY_SHIFT_ENTER, constant.KEY_NEWLINE_ALT):
+        if event.key == constant.KEY_SHIFT_ENTER:
             event.stop()
             event.prevent_default()
             self._cycle_state = None
-            self.insert("\n")
+            if not self.read_only:
+                self.insert("\n")
             return
         if self._cycle_state is not None:
             self._cycle_state = None
@@ -676,8 +665,8 @@ class ChatView(Vertical):
         scroll_y = scroll.scroll_y
         return isinstance(scroll_y, (int, float)) and scroll_y >= scroll.max_scroll_y - 1
 
-    def set_ai_phase(self, phase: str) -> None:
-        self.query_one(AIProgress).set_phase(phase)
+    def set_ai_phase(self, phase: str, label: str | None = None) -> None:
+        self.query_one(AIProgress).set_phase(phase, label)
 
     def set_new_count(self, count: int) -> None:
         button = self.query_one("#jump-latest", Button)

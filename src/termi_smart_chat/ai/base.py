@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -7,6 +8,38 @@ from pydantic import BaseModel, Field
 from termi_smart_chat.config.llm_config import BotConfig
 from termi_smart_chat.model.message import Message
 from termi_smart_chat.model.sessions import Session
+
+
+@dataclass(frozen=True)
+class CompactionResult:
+    compacted: bool
+    strategy: str = "summary"
+    covered_count: int = 0
+    tokens_before: int = 0
+    tokens_after: int = 0
+    covered_until_message_id: int = 0
+    summary_text: str = ""
+    fallback_used: bool = False
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class ContextStats:
+    estimated_tokens: int
+    threshold_tokens: int
+    context_window: int
+    strategy: str
+    compaction_enabled: bool
+    summary_count: int = 0
+    covered_messages: int = 0
+    last_tokens_before: int = 0
+    last_tokens_after: int = 0
+
+    @property
+    def usage_percent(self) -> int:
+        if self.threshold_tokens <= 0:
+            return 0
+        return min(999, int(round((self.estimated_tokens / self.threshold_tokens) * 100)))
 
 
 class AIError(Exception):
@@ -33,13 +66,39 @@ class AIChatRequest(BaseModel):
     reply_message_id: int
     deadline: float | None = None
     progress: Callable[[str], None] | None = Field(default=None, exclude=True)
+    compacted_prefix: list[dict] | None = Field(default=None, exclude=True)
+    fold_tool_result_chars: int = Field(default=1200, exclude=True)
+    keep_recent_protocol_turns: int = Field(default=4, exclude=True)
+    on_usage: Callable[[list[dict], int], None] | None = Field(default=None, exclude=True)
 
 
 class AIProvider(ABC):
 
+    @property
+    def protocol_fingerprint(self) -> str:
+        return ""
+
     async def stream_request(self, request: AIChatRequest) -> AsyncIterator[str]:
         async for text in self.stream_chat(request.turns):
             yield text
+
+    async def complete_text(
+        self,
+        messages: list[dict],
+        *,
+        max_output_tokens: int | None = None,
+    ) -> str:
+        turns = [ChatTurn(role=m["role"], content=str(m.get("content") or "")) for m in messages]
+        return "".join([chunk async for chunk in self.stream_chat(turns)]).strip()
+
+    async def compact_native(
+        self,
+        input_items: list[dict],
+        *,
+        instructions: str | None = None,
+    ) -> list[dict]:
+        from termi_smart_chat.ai.transport import NativeCompactionUnsupported
+        raise NativeCompactionUnsupported("provider does not support native compaction")
 
     @abstractmethod
     def stream_chat(self, turns: list[ChatTurn]) -> AsyncIterator[str]:
@@ -87,6 +146,12 @@ class BotService(ABC):
 
     @abstractmethod
     def set_context_messages(self, session_id: int, count: int | None) -> None: ...
+
+    @abstractmethod
+    async def compact(self, session_id: int, instruction: str | None = None) -> CompactionResult: ...
+
+    @abstractmethod
+    def context_stats(self, session_id: int) -> ContextStats | None: ...
 
     @abstractmethod
     def chat(self, session_id: int, content: str, reply_to: str | None = None) -> AsyncIterator[str]:

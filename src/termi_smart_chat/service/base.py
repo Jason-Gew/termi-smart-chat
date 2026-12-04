@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 
@@ -78,6 +78,31 @@ class KeyStore(ABC):
 
     @abstractmethod
     def set_psk_confirmed(self, session_uuid: str, confirmed: bool) -> None:
+        ...
+
+    @abstractmethod
+    def is_unlocked(self) -> bool:
+        ...
+
+    @abstractmethod
+    def get_secret(self, key: str) -> str | None:
+        ...
+
+    @abstractmethod
+    def set_secret(self, key: str, value: str | None) -> None:
+        ...
+
+    @abstractmethod
+    def update_secrets(self, updates: Mapping[str, str | None]) -> None:
+        ...
+
+    @abstractmethod
+    def list_secret_keys(self) -> tuple[str, ...]:
+        ...
+
+    @abstractmethod
+    def reveal_secret(self, key: str, password: str) -> str | None:
+        """Verify the login password before returning the stored secret, without reloading state."""
         ...
 
 

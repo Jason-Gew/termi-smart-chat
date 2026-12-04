@@ -8,6 +8,7 @@ from textual.widgets._toast import Toast, ToastRack
 
 from termi_smart_chat import i18n
 from termi_smart_chat.config.app_config import load_app_config
+from termi_smart_chat.config.secrets import is_keystore_ref
 from termi_smart_chat.i18n import t
 from termi_smart_chat.main import build_context, build_services
 from termi_smart_chat.model.events import MessageChanged
@@ -75,13 +76,29 @@ async def test_setup_wizard_pure_ai_and_config_dialog(tmp_path):
         app.screen.query_one("#setup-bot-url", Input).value = "http://127.0.0.1:9999/v1"
         app.screen.query_one("#setup-bot-model", Input).value = "demo-model"
         app.screen.query_one("#setup-bot-key", Input).value = "sk-demo-123"
+        assert app.screen.query_one("#setup-enable-keystore", Checkbox).value is True
+        app.screen.query_one("#setup-save").scroll_visible(animate=False)
+        await pilot.pause()
         await pilot.click("#setup-save")
         await pilot.pause(0.3)
         assert isinstance(app.screen, LoginScreen)
         cfg = load_app_config(tmp_path)
         assert cfg.app.language == "zh_CN"
+        assert cfg.app.enable_keystore is True
         assert cfg.enabled_brokers() == []
         assert cfg.ai.bots[0].name == "My Local AI"
+        assert is_keystore_ref(cfg.ai.bots[0].api_key.get_secret_value())
+        assert "sk-demo-123" not in (tmp_path / "config" / "config.yaml").read_text(encoding="utf-8")
+
+        # Complete registration so staged secrets flush into encrypted KeyStore.
+        app.screen.query_one("#login-name", Input).value = "alice"
+        app.screen.query_one("#login-password", Input).value = "secret-alice"
+        app.screen.query_one("#login-confirm", Input).value = "secret-alice"
+        await pilot.click("#login-submit")
+        await pilot.pause(0.4)
+        assert app.services is not None
+        assert app.services.active_config.ai.bots[0].api_key.get_secret_value() == "sk-demo-123"
+        await app.services.stop()
 
     # ConfigSettingsDialog saves notification_mode and updates live app config.
     app2, svc = setup(tmp_path / "cfg")
@@ -194,11 +211,11 @@ async def test_setup_wizard_language_and_mqtt_broker_full_flow(tmp_path):
         app.screen.query_one("#setup-save").scroll_visible(animate=False)
         await pilot.pause()
         await pilot.click("#setup-save")
-        await pilot.pause()
+        await pilot.pause(0.25)
         assert isinstance(app.screen, SetupScreen)
         assert str(app.screen.query_one("#setup-error", Label).render()) != ""
 
-        # Supply password and save with AI skipped.
+        # Supply password and save with AI skipped (enable_keystore defaults to True).
         app.screen.query_one("#setup-broker-password", Input).value = "s3cr3t"
         app.screen.query_one("#setup-save").scroll_visible(animate=False)
         await pilot.pause()
@@ -209,6 +226,7 @@ async def test_setup_wizard_language_and_mqtt_broker_full_flow(tmp_path):
         assert i18n.current() == "en_US"
         cfg = load_app_config(tmp_path)
         assert cfg.app.language == "en_US"
+        assert cfg.app.enable_keystore is True
         assert cfg.ai.bots == []
         assert len(cfg.brokers) == 1
         broker = cfg.brokers[0]
@@ -219,9 +237,11 @@ async def test_setup_wizard_language_and_mqtt_broker_full_flow(tmp_path):
         assert broker.tls is True
         assert broker.ca_certs is not None and Path(broker.ca_certs).resolve() == ca_file.resolve()
         assert broker.username == "alice"
-        assert broker.password is not None and broker.password.get_secret_value() == "s3cr3t"
+        assert broker.password is not None and is_keystore_ref(broker.password.get_secret_value())
+        assert "s3cr3t" not in (tmp_path / "config" / "config.yaml").read_text(encoding="utf-8")
         assert broker.client_id == regenerated_cid
         assert broker.qos == 2
+        assert list(app.pending_secrets.snapshot().values()) == ["s3cr3t"]
 
 
 async def test_setup_wizard_manual_yaml_template_and_broker_edit_dialog(tmp_path):

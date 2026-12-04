@@ -1,8 +1,8 @@
 import asyncio
 
-from textual import on, work
+from textual import events, on, work
 from textual.app import ComposeResult
-from textual.containers import Center, Vertical
+from textual.containers import Center, Horizontal, Vertical
 from textual.screen import Screen
 from textual.widgets import Button, Input, Label, Static
 
@@ -34,10 +34,16 @@ class LoginScreen(Screen[User]):
                     yield Label(t("login.register_title"), classes="login-title")
                     yield Label(t("login.name"), classes="field-label")
                     yield Input(id="login-name", classes="login-input")
-                yield Label(t("login.password"), classes="field-label")
                 if self._registered and self._password_hint:
+                    with Horizontal(id="login-password-row"):
+                        yield Label(t("login.password"), id="login-password-label",
+                                    classes="field-label -hint-clickable")
+                        yield Static("", id="login-password-spacer")
+                        yield Button(t("login.hint_button"), id="login-hint-toggle", tooltip=t("login.show_hint"))
                     yield Label(t("login.saved_hint", hint=self._password_hint), id="saved-password-hint",
-                                markup=False)
+                                classes="-hidden", markup=False)
+                else:
+                    yield Label(t("login.password"), id="login-password-label", classes="field-label")
                 yield Input(password=True, id="login-password", classes="login-input")
                 if not self._registered:
                     yield Label(t("login.confirm"), classes="field-label")
@@ -55,6 +61,25 @@ class LoginScreen(Screen[User]):
 
     def _error(self, text: str) -> None:
         self.query_one("#login-error", Label).update(text)
+
+    def _toggle_password_hint(self) -> None:
+        if not (self._registered and self._password_hint):
+            return
+        hint = self.query_one("#saved-password-hint", Label)
+        hint.toggle_class("-hidden")
+        visible = not hint.has_class("-hidden")
+        for toggle in self.query("#login-hint-toggle").results(Button):
+            toggle.tooltip = t("login.hide_hint" if visible else "login.show_hint")
+
+    @on(Button.Pressed, "#login-hint-toggle")
+    def _on_hint_toggle(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._toggle_password_hint()
+
+    @on(events.Click, "#login-password-label")
+    def _on_password_label_click(self, event: events.Click) -> None:
+        event.stop()
+        self._toggle_password_hint()
 
     @on(Input.Submitted)
     @on(Button.Pressed, "#login-submit")

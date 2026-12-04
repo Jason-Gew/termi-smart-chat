@@ -19,7 +19,7 @@ from termi_smart_chat.repository.base import (
 from termi_smart_chat.repository.migrations import initialize_schema
 from termi_smart_chat.util.time import utc_now
 
-CHAT_SCHEMA_VERSION = 4
+CHAT_SCHEMA_VERSION = 5
 _CHAT_CORE_TABLES = ("app_user", "session", "session_member", "session_message", "file_transfer")
 
 

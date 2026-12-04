@@ -9,9 +9,11 @@ from yaml import YAMLError
 from termi_smart_chat import __version__
 from termi_smart_chat.ai.bot_service import LocalBotService
 from termi_smart_chat.ai.openai_chat import create_provider
+from termi_smart_chat.ai.tokens import TokenCounter
 from termi_smart_chat.repository.ai_repository import SqliteAIRepository
 from termi_smart_chat.config.app_config import PROJECT_ROOT, AppPaths, get_app_paths, load_app_config
 from termi_smart_chat.config.bootstrap import config_needs_setup
+from termi_smart_chat.config.secrets import collect_config_secrets, resolve_config_secrets
 from termi_smart_chat.model.constant import BANNER
 from termi_smart_chat.model.user_meta import User
 from termi_smart_chat.repository.journal_tables import create_journal_engine
@@ -58,6 +60,11 @@ def build_context(root: Path) -> AppContext:
 
 def build_services(ctx: AppContext, me: User, sink: EventSink) -> Services:
     config = ctx.config
+    missing_secrets: list[str] = []
+    if ctx.keystore.is_unlocked():
+        config, missing_secrets = resolve_config_secrets(config, ctx.keystore)
+        if missing_secrets:
+            logger.warning("keystore secrets missing for refs: {}", ", ".join(missing_secrets))
     identity = ctx.auth.identity()
     crypto = AesGcmCryptoService(identity)
     broker = PahoBrokerManager(config, sink)
@@ -79,9 +86,12 @@ def build_services(ctx: AppContext, me: User, sink: EventSink) -> Services:
     provider_factory = partial(create_provider, search_config=config.web_search,
                                contexts=ctx.ai_contexts, calls=ctx.ai_calls)
     bots = LocalBotService(me, config, ctx.users, ctx.sessions, ctx.messages, chat, groups, sink, ctx.ids,
-                          provider_factory=provider_factory)
+                          provider_factory=provider_factory,
+                          contexts=ctx.ai_contexts,
+                          tokens=TokenCounter(ctx.paths.data_dir / "tiktoken_cache"))
     return Services(ctx=ctx, me=me, identity=identity, sink=sink, broker=broker, journal=journal, crypto=crypto,
-                    presence=presence, chat=chat, contacts=contacts, groups=groups, files=files, bots=bots)
+                    presence=presence, chat=chat, contacts=contacts, groups=groups, files=files, bots=bots,
+                    resolved_config=config, missing_secrets=missing_secrets)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -108,13 +118,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _collect_secrets(ctx: AppContext) -> tuple[str, ...]:
-    secrets = [bot.api_key.get_secret_value() for bot in ctx.config.ai.bots]
-    secrets.append(ctx.config.web_search.tavily.api_key.get_secret_value())
-    for broker in ctx.config.brokers:
-        password = broker.password
-        if password is not None:
-            secrets.append(password.get_secret_value())
-    return tuple(secrets)
+    return collect_config_secrets(ctx.config)
 
 
 def _is_interactive_tty() -> bool:

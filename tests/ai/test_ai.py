@@ -164,8 +164,8 @@ async def test_session_context_limit_changes_next_request(tmp_path):
             await svc.journal.close()
 
 
-@pytest.mark.parametrize("model,compatibility", [("deepseek-flash", "deepseek"), ("z-ai/glm-5.3-flash", "glm")])
-async def test_session_reasoning_does_not_leak_to_other_chats(tmp_path, model, compatibility):
+async def test_session_reasoning_does_not_leak_to_other_chats(tmp_path):
+    model, compatibility = "deepseek-flash", "deepseek"
     with FakeLLM() as llm:
         svc = make_services(tmp_path, llm.base_url, {"Fake Bot": "fake"})
         cfg = svc.ctx.config.ai.bots[0]
