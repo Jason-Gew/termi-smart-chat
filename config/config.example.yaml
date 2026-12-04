@@ -12,6 +12,7 @@ app:
                                # 只对经典 Windows 控制台生效。Windows Terminal 和 Cursor 终端自己决定字号
   max_file_mb: 20              # 单文件上限，取值 1~100
   notification_mode: bell      # 终端提醒方式：none / bell / osc / both
+  enable_keystore: true        # true 时由向导与设置把 API Key / Broker 密码加密存入 key/<uuid>/keystore.enc，config.yaml 仅保存 keystore:<ref> 引用；false 维持原明文模式
   log_level: INFO              # 控制台日志级别；文件固定 DEBUG
   log_dir: log                 # 应用日志目录，相对项目根；UTC 按日轮转，保留 14 天
 

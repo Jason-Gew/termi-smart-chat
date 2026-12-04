@@ -1,29 +1,19 @@
 import asyncio
-from dataclasses import dataclass
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.widget import Widget
 from textual.widgets import Button, Label, Collapsible
 
+from termi_smart_chat.ai.base import ContextStats
 from termi_smart_chat.i18n import t
 from termi_smart_chat.model.file_transfer import FileTransfer, TransferStatus
 from termi_smart_chat.model.sessions import NotifyMode
-from termi_smart_chat.model.user_meta import Presence, PresenceState
+from termi_smart_chat.model.user_meta import Presence
 from termi_smart_chat.tui.format import format_local, format_size, relative_ago
 from termi_smart_chat.tui.widgets.session_list import PresenceDot
 from termi_smart_chat.tui.widgets.file_name import FileName
-
-
-@dataclass
-class MemberRow:
-    user_id: int
-    name: str
-    role: str
-    presence: PresenceState | None
-    detail: str = ""
-    removable: bool = False
-    editable_bot: bool = False
+from termi_smart_chat.ui.viewmodels import MemberRow
 
 
 def _title(text: str) -> Label:
@@ -215,8 +205,9 @@ class InfoPanel(VerticalScroll):
         await self._show(widgets)
 
     async def show_ai(self, bot_name: str, model: str, host: str, context: int, generating: bool,
-                      *, reasoning: str, pinned: bool = False, notify_mode: NotifyMode = NotifyMode.ALL) -> None:
-        await self._show([
+                      *, reasoning: str, pinned: bool = False, notify_mode: NotifyMode = NotifyMode.ALL,
+                      context_stats: ContextStats | None = None) -> None:
+        widgets: list[Widget] = [
             _title(t("info.bot_info")),
             Label(bot_name, classes="info-name", markup=False),
             *_session_pref_buttons(pinned, notify_mode),
@@ -224,7 +215,26 @@ class InfoPanel(VerticalScroll):
             _line(t("info.host", host=host)),
             _line(t("info.context", count=context)),
             _button(t("ai.context"), "btn-ai-context"),
+        ]
+        if context_stats is not None:
+            widgets.append(_line(
+                t("ai.tokens_usage", used=context_stats.estimated_tokens,
+                  threshold=context_stats.threshold_tokens, percent=context_stats.usage_percent),
+                "-muted",
+            ))
+            widgets.append(_line(t("ai.compaction_strategy", strategy=context_stats.strategy), "-muted"))
+            if context_stats.summary_count > 0:
+                widgets.append(_line(
+                    t("ai.compaction_summary", times=context_stats.summary_count,
+                      covered=context_stats.covered_messages),
+                    "-muted",
+                ))
+        compact_btn = _button(t("ai.compact"), "btn-ai-compact")
+        compact_btn.disabled = generating
+        widgets.append(compact_btn)
+        widgets.extend([
             _line(t("info.reasoning", effort=reasoning)),
             _line(t("info.status", status=t("info.generating") if generating else t("info.idle")),
                   "-streaming" if generating else "-muted"),
         ])
+        await self._show(widgets)

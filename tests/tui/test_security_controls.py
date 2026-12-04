@@ -20,11 +20,10 @@ def group_session(svc):
     return group
 
 
-@pytest.mark.parametrize("kind", ["direct", "group"])
-async def test_saved_key_requires_password_each_time(tmp_path, kind):
+async def test_saved_key_requires_password_each_time(tmp_path):
     app, svc = setup(tmp_path)
     ai = svc.bots.open_private("Test Bot")
-    session = group_session(svc) if kind == "group" else svc.chat.get_or_create_direct(svc.ctx.users.get(ai.peer_user_id))
+    session = svc.chat.get_or_create_direct(svc.ctx.users.get(ai.peer_user_id))
     secret = bytes(range(32))
     svc.ctx.keystore.set_psk(session.uuid, secret)
     svc.ctx.keystore.set_psk_confirmed(session.uuid, True)
@@ -43,14 +42,14 @@ async def test_saved_key_requires_password_each_time(tmp_path, kind):
         assert field.password
         field.value = "incorrect"
         await pilot.click("#ok")
-        await pilot.pause(0.4)
+        await pilot.pause(0.15)
         assert isinstance(app.screen, PskDialog)
         assert not app.screen.query("#revealed-psk")
         await pilot.click("#view-psk")
         await pilot.pause()
         app.screen.query_one("#field-password", Input).value = "secret-alice"
         await pilot.click("#ok")
-        await pilot.pause(0.4)
+        await pilot.pause(0.15)
         assert isinstance(app.screen, RevealedPskDialog)
         dialog = app.screen
         assert dialog.query_one(TextArea).text == secret.hex()

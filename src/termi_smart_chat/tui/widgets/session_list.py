@@ -1,5 +1,4 @@
 import asyncio
-from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from textual import events, on
@@ -12,6 +11,8 @@ from termi_smart_chat.i18n import t
 from termi_smart_chat.model import constant
 from termi_smart_chat.model.sessions import NotifyMode
 from termi_smart_chat.model.user_meta import PresenceState
+from termi_smart_chat.ui.formatting import badge
+from termi_smart_chat.ui.viewmodels import SidebarEntry as EntryData
 
 PRESENCE_GLYPH = {
     PresenceState.ONLINE: constant.PRESENCE_ONLINE_GLYPH,
@@ -19,10 +20,6 @@ PRESENCE_GLYPH = {
     PresenceState.OFFLINE: constant.PRESENCE_OFFLINE_GLYPH,
 }
 _MIN_DT = datetime.min.replace(tzinfo=timezone.utc)
-
-
-def badge(count: int) -> str:
-    return f"({min(count, 99)}{'+' if count > 99 else ''})" if count else ""
 
 
 class SidebarLabel(Label):
@@ -45,26 +42,6 @@ class PresenceDot(Static):
         self.update(PRESENCE_GLYPH.get(state, " ") if state else " ")
         for item in PresenceState:
             self.set_class(item is state, f"-{item}")
-
-
-@dataclass
-class EntryData:
-    kind: str                    # contact / group / bot
-    ref: str                     # user_id / session_id / bot name
-    name: str
-    presence: PresenceState | None = None
-    unread: int = 0
-    extra: str = ""
-    original_name: str = ""
-    pinned: bool = False
-    has_mention: bool = False
-    notify_mode: NotifyMode = NotifyMode.ALL
-    last_activity: datetime | None = None
-    session_id: int | None = None
-
-    @property
-    def key(self) -> str:
-        return f"{self.kind}:{self.ref}"
 
 
 class SessionEntry(ListItem):

@@ -265,6 +265,28 @@ CREATE TABLE ai_web_search (
 	FOREIGN KEY(function_call_id) REFERENCES ai_function_call (id) ON DELETE CASCADE
 );
 
+-- AI 上下文主动压缩摘要与 OpenAI Responses 原生压缩产物；随会话外键级联清理。
+
+CREATE TABLE ai_context_summary (
+	id INTEGER NOT NULL,
+	session_id INTEGER NOT NULL,
+	bot_name TEXT NOT NULL,
+	fingerprint TEXT NOT NULL,
+	strategy TEXT DEFAULT 'summary' NOT NULL,
+	covered_until_message_id INTEGER NOT NULL,
+	summary_text TEXT DEFAULT '' NOT NULL,
+	protocol_payload TEXT,
+	source_message_count INTEGER DEFAULT 0 NOT NULL,
+	tokens_before INTEGER DEFAULT 0 NOT NULL,
+	tokens_after INTEGER DEFAULT 0 NOT NULL,
+	created_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL,
+	updated_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL,
+	PRIMARY KEY (id),
+	FOREIGN KEY(session_id) REFERENCES session (id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_ai_context_summary_lookup ON ai_context_summary (session_id, bot_name, id);
+
 
 -- 接收日志（journal.db，独立数据库）；仅此节在 journal.db 初始化。
 CREATE TABLE receive_journal (

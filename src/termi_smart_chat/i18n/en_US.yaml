@@ -16,6 +16,9 @@ login:
   password_hint: Password hint (optional)
   password_hint_placeholder: Optional. Stored only on this device.
   saved_hint: "Hint: {hint}"
+  hint_button: "? Hint"
+  show_hint: "Show password hint"
+  hide_hint: "Hide password hint"
 
 header:
   mqtt: "MQTT {connected}/{enabled}"
@@ -72,7 +75,7 @@ list:
 
 chat:
   group_counts: "{humans} people, {bots} AI Bots"
-  placeholder: Type a message (Enter send, Shift+Enter / Ctrl+J newline)
+  placeholder: Type a message (Enter send, Shift+Enter newline)
   need_key: Set a key before you can send
   send: Send
   file: File
@@ -198,6 +201,7 @@ dialog:
   approve: Approve
   reject: Reject
   saved: "Saved to {path}"
+  qr_opened: "Opened {path}"
   copy: Copy
   invite_copied: Invite copied
   gen_qr: Gen QR Code
@@ -380,6 +384,7 @@ error:
   unexpected: "Unexpected error: {error}"
   ai_timeout: request timed out
   ai_interrupted: connection interrupted
+  keystore_secret_missing: "Missing KeyStore secrets for: {refs}. Update them in Config Settings."
 
 ai:
   history_hint: "Double-click / Enter to open · Del to delete"
@@ -403,10 +408,21 @@ ai:
   unsupported_reasoning: "This model does not support the selected reasoning effort"
   phase_thinking: "Waiting for model / thinking…"
   phase_searching: "Searching the web…"
+  phase_compacting: "Compacting context…"
   phase_answering: "Writing answer…"
+  compact: "Compact context (/compact)"
+  compact_done: "Context compacted: {count} earlier message(s), ~{before} → {after} tokens (strategy: {strategy})"
+  compact_nothing: "Not enough active history to compact (at least {min_keep} recent messages are always kept)."
+  compact_failed: "Context compaction failed: {reason}"
   group_prompt: "You are in the group chat \"{group}\", answering as {bot}."
   group_reset_done: "Started a new conversation in this group. Future replies will use new context."
   group_reset_denied: "Only the Bot's owner can start a new conversation."
+  group_compact_done: "Compacted group context: {count} earlier message(s), ~{before} → {after} tokens (strategy: {strategy})."
+  group_compact_denied: "Only the Bot's owner can compact context."
+  group_compact_nothing: "Not enough active group history to compact (at least {min_keep} recent messages are always kept)."
+  tokens_usage: "Context ~{used} / {threshold} tokens ({percent}%)"
+  compaction_summary: "Compacted {times}x · {covered} message(s) covered"
+  compaction_strategy: "Compaction: {strategy}"
   truncated: "(Content too long, truncated)"
   incomplete: "(Answer incomplete)"
 
@@ -513,5 +529,13 @@ setup:
   edit_bot: "Edit AI Bot"
   delete_bot: "Delete AI Bot"
   save_config: "Save Config"
+  enable_keystore: "Encrypt API keys & Broker passwords in local KeyStore (protected by login password)"
+  enable_keystore_hint: "When enabled, credentials are encrypted inside key/<uuid>/keystore.enc and config.yaml stores keystore:<ref> references; disable to keep plaintext mode."
+  secret_stored_placeholder: "Stored in encrypted KeyStore (leave blank to keep)"
+  reveal_secret: "View"
+  reveal_secret_title: "Verify login password to reveal secret"
+  secret_revealed: "Stored secret value"
+  migrate_keystore: "Migrate {count} plaintext secret(s) to KeyStore"
+  migrated_keystore: "Migrated {count} plaintext secret(s) to encrypted KeyStore and updated config.yaml."
   mention_notify_body: "{name} mentioned you in a group"
   new_msg_notify_body: "{count} new message(s) from {name}"

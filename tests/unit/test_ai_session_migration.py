@@ -360,27 +360,29 @@ def test_custom_migration_hook_runs_before_auto_alter_and_rolls_back_on_error(tm
     evolved.tables["app_user"].append_column(Column("note", TEXT))
     evolved.tables["app_user"].append_column(Column("avatar", TEXT))
 
-    def fail_v5(conn) -> None:
+    next_version = CHAT_SCHEMA_VERSION + 1
+
+    def fail_next(conn) -> None:
         conn.exec_driver_sql("ALTER TABLE app_user RENAME COLUMN remark TO note")
         raise RuntimeError("boom")
 
     eng_fail = _raw_sqlite_engine(path)
     with pytest.raises(RuntimeError, match="boom"):
-        initialize_schema(eng_fail, path, evolved, version=5, migrations={5: fail_v5})
+        initialize_schema(eng_fail, path, evolved, version=next_version, migrations={next_version: fail_next})
     eng_fail.dispose()
     with closing(sqlite3.connect(path)) as raw:
         cols = {row[1] for row in raw.execute("PRAGMA table_info(app_user)")}
         assert "remark" in cols and "note" not in cols and "avatar" not in cols
         assert raw.execute("PRAGMA user_version").fetchone() == (CHAT_SCHEMA_VERSION,)
 
-    def rename_v5(conn) -> None:
+    def rename_next(conn) -> None:
         conn.exec_driver_sql("ALTER TABLE app_user RENAME COLUMN remark TO note")
 
     eng_ok = _raw_sqlite_engine(path)
     try:
-        initialize_schema(eng_ok, path, evolved, version=5, migrations={5: rename_v5})
+        initialize_schema(eng_ok, path, evolved, version=next_version, migrations={next_version: rename_next})
         with eng_ok.connect() as conn:
-            assert conn.exec_driver_sql("PRAGMA user_version").scalar_one() == 5
+            assert conn.exec_driver_sql("PRAGMA user_version").scalar_one() == next_version
             assert conn.exec_driver_sql("SELECT note, avatar FROM app_user WHERE id=1").one() == ("VIP", None)
     finally:
         eng_ok.dispose()

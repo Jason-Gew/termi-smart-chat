@@ -34,7 +34,8 @@ class SessionChanged(UiEvent):
 
 class AIProgressChanged(UiEvent):
     session_id: int
-    phase: Literal["thinking", "searching", "answering", "idle"]
+    phase: Literal["thinking", "searching", "compacting", "answering", "idle"]
+    bot_name: str | None = None
 
 
 class ContactsChanged(UiEvent):

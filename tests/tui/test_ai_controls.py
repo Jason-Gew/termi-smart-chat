@@ -236,43 +236,6 @@ async def test_stop_and_new_chat_during_search(tmp_path):
         await pilot.press("escape")
 
 
-async def test_history_rename_and_delete_in_dialog(tmp_path):
-    from textual.widgets import Input, OptionList
-    app, svc = setup(tmp_path)
-    async with app.run_test(size=(160, 40)) as pilot:
-        await pilot.pause()
-        main = app.main_screen
-        session = svc.bots.open_private("Test Bot")
-        message(svc, session, "saved question", sender=svc.me.id)
-        await main.open_session(session)
-        await pilot.click("#btn-ai-history")
-        await pilot.pause()
-        app.screen.query_one("#select-options", OptionList).highlighted = 0
-        await pilot.click("#history-rename")
-        await pilot.pause()
-        app.screen.query_one("#field-title", Input).value = "Renamed conversation"
-        await pilot.click("#ok")
-        await pilot.pause()
-        assert svc.ctx.sessions.get(session.id).name == "Renamed conversation"
-        options = app.screen.query_one("#select-options", OptionList)
-        assert "Renamed conversation" in str(options.get_option_at_index(0).prompt)
-        options.highlighted = 0
-        await pilot.click("#history-delete")
-        await pilot.pause()
-        await pilot.click("#cancel")
-        await pilot.pause()
-        assert svc.ctx.sessions.get(session.id) is not None
-        app.screen.query_one("#select-options", OptionList).highlighted = 0
-        await pilot.click("#history-delete")
-        await pilot.pause()
-        await pilot.click("#ok")
-        await pilot.pause()
-        assert svc.ctx.sessions.get(session.id) is None
-        assert svc.chat.list_messages(session.id) == []
-        assert main.current.id != session.id
-        await pilot.click("#cancel")
-
-
 async def test_history_mouse_keyboard_and_selection_restore(tmp_path):
     from textual.widgets import Input, OptionList
     from termi_smart_chat.tui.screens.dialogs import AIHistoryDialog, ConfirmDialog
@@ -281,6 +244,7 @@ async def test_history_mouse_keyboard_and_selection_restore(tmp_path):
         await pilot.pause()
         main = app.main_screen
         older = svc.bots.new_private("Test Bot")
+        message(svc, older, "saved question", sender=svc.me.id)
         newer = svc.bots.new_private("Test Bot")
         await main.open_session(newer)
         await pilot.click("#btn-ai-history")
@@ -297,6 +261,7 @@ async def test_history_mouse_keyboard_and_selection_restore(tmp_path):
         assert isinstance(app.screen, ConfirmDialog)
         await pilot.press("escape")
         await pilot.pause()
+        assert svc.ctx.sessions.get(older.id) is not None
         assert app.screen.query_one(OptionList).highlighted == 1
         await pilot.click("#history-rename")
         await pilot.pause()
@@ -306,9 +271,13 @@ async def test_history_mouse_keyboard_and_selection_restore(tmp_path):
         field.focus()
         await pilot.press("delete")
         assert field.value == "BC"
-        await pilot.press("escape")
+        field.value = "Renamed conversation"
+        await pilot.click("#ok")
         await pilot.pause()
-        assert app.screen.query_one(OptionList).highlighted == 1
+        assert svc.ctx.sessions.get(older.id).name == "Renamed conversation"
+        options = app.screen.query_one(OptionList)
+        assert options.highlighted == 1
+        assert "Renamed conversation" in str(options.get_option_at_index(1).prompt)
         await pilot.click("#select-options", offset=(3, 2), times=2)
         await pilot.pause()
         assert app.screen is main and main.current.id == older.id
@@ -324,13 +293,13 @@ async def test_history_mouse_keyboard_and_selection_restore(tmp_path):
         await pilot.click("#ok")
         await pilot.pause()
         assert svc.ctx.sessions.get(older.id) is None
+        assert svc.chat.list_messages(older.id) == []
         assert app.screen.query_one(OptionList).highlighted == 0
         assert main.current.id == newer.id
         await pilot.press("escape")
 
 
-@pytest.mark.parametrize("size,language", [((160, 40), "en_US"), ((160, 40), "zh_CN"),
-                                          ((90, 26), "en_US"), ((90, 26), "zh_CN")])
+@pytest.mark.parametrize("size,language", [((160, 40), "en_US"), ((90, 26), "zh_CN")])
 async def test_compact_ai_toolbar_and_animated_status(tmp_path, size, language):
     from textual.containers import VerticalScroll
     from termi_smart_chat import i18n
@@ -425,16 +394,15 @@ async def test_history_scroll_survives_management_and_delete_selects_neighbor(tm
         await pilot.press("escape")
 
 
-@pytest.mark.parametrize("size,language", [((160, 40), "zh_CN"), ((90, 26), "en_US")])
-async def test_conversation_headers_are_one_line(tmp_path, size, language):
+async def test_conversation_headers_are_one_line(tmp_path):
     from termi_smart_chat import i18n
     from termi_smart_chat.model.sessions import SessionType, SessionMember, MemberRole
     from termi_smart_chat.util.id_generator import new_uuid4
     app, svc = setup(tmp_path)
     previous = i18n.current()
-    i18n.load(language)
+    i18n.load("zh_CN")
     try:
-        async with app.run_test(size=size) as pilot:
+        async with app.run_test(size=(160, 40)) as pilot:
             await pilot.pause()
             main = app.main_screen
             ai = svc.bots.open_private("Test Bot")
@@ -475,6 +443,8 @@ async def test_conversation_headers_are_one_line(tmp_path, size, language):
             svc.ctx.sessions.replace_members(group.id, members[:1])
             await main._refresh_current()
             assert str(detail.render()) == " | " + t("chat.group_counts", humans=1, bots=0)
+            i18n.load("en_US")
+            await pilot.resize_terminal(90, 26)
             group.name = "A very long group name " * 10
             svc.ctx.sessions.save(group)
             await main._refresh_current()

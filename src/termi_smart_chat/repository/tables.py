@@ -207,3 +207,20 @@ ai_web_search = Table(
     Column("status", TEXT, nullable=False), Column("error_code", TEXT),
     *_timestamps(),
 )
+ai_context_summary = Table(
+    "ai_context_summary", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=False),
+    Column("session_id", Integer, ForeignKey("session.id", ondelete="CASCADE"), nullable=False),
+    Column("bot_name", TEXT, nullable=False),
+    Column("fingerprint", TEXT, nullable=False),
+    Column("strategy", TEXT, nullable=False, server_default=text("'summary'")),
+    Column("covered_until_message_id", Integer, nullable=False),
+    Column("summary_text", TEXT, nullable=False, server_default=text("''")),
+    Column("protocol_payload", JsonTextType),
+    Column("source_message_count", Integer, nullable=False, server_default=text("0")),
+    Column("tokens_before", Integer, nullable=False, server_default=text("0")),
+    Column("tokens_after", Integer, nullable=False, server_default=text("0")),
+    *_timestamps(),
+)
+Index("idx_ai_context_summary_lookup", ai_context_summary.c.session_id,
+      ai_context_summary.c.bot_name, ai_context_summary.c.id)

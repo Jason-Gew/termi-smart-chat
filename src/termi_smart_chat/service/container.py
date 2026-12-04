@@ -6,6 +6,7 @@ from loguru import logger
 
 from termi_smart_chat.ai.base import BotService
 from termi_smart_chat.config.app_config import AppConfig, AppPaths
+from termi_smart_chat.model.events import Notice
 from termi_smart_chat.model.exception import DomainError
 from termi_smart_chat.model.user_meta import IdentityKeys, User
 from termi_smart_chat.repository.base import FileTransferRepository, MessageRepository, SessionRepository
@@ -50,14 +51,26 @@ class Services:
     groups: GroupService
     files: FileService
     bots: BotService | None = None
+    resolved_config: AppConfig | None = None
+    missing_secrets: list[str] = field(default_factory=list)
     tasks: list[asyncio.Task] = field(default_factory=list)
+
+    @property
+    def active_config(self) -> AppConfig:
+        return self.resolved_config if self.resolved_config is not None else self.ctx.config
 
     async def start(self) -> None:
         if self.ctx.ai_contexts:
             self.ctx.ai_contexts.recover()
         self.ctx.messages.mark_interrupted()
         self.ctx.transfers.fail_unfinished()
-        for cfg in self.ctx.config.enabled_brokers():
+        if self.missing_secrets:
+            self.sink.emit(Notice(
+                key="error.keystore_secret_missing",
+                level="warning",
+                params={"refs": ", ".join(self.missing_secrets)},
+            ))
+        for cfg in self.active_config.enabled_brokers():
             await self.broker.subscribe(cfg.name, [
                 inbox_topic(cfg.topic_prefix, self.me.uuid),
                 contact_control_subscription(cfg.topic_prefix, self.me.uuid),

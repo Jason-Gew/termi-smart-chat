@@ -9,8 +9,9 @@ from loguru import logger
 from pydantic import ValidationError
 
 from termi_smart_chat.ai.base import AIChatRequest, AIError, AIIncomplete, AIProvider, ChatTurn
+from termi_smart_chat.ai.compaction import fold_old_tool_results
 from termi_smart_chat.ai.tools import SearchArguments, SearchError, WebSearchTool
-from termi_smart_chat.ai.transport import FunctionCall, LLMTransport
+from termi_smart_chat.ai.transport import FunctionCall, LLMTransport, NativeCompactionUnsupported
 from termi_smart_chat.config.ai_tool_config import WebSearchConfig
 from termi_smart_chat.config.llm_config import AIConfig, BotConfig
 from termi_smart_chat.repository.ai_repository import AIContextRepository, ToolCallRepository
@@ -35,6 +36,56 @@ class ToolCallingProvider(AIProvider):
                     "compatibility": bot.compatibility, "prompt": bot.system_prompt,
                     "search": bool(tool), "version": 1}
         self.fingerprint = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+
+    @property
+    def protocol_fingerprint(self) -> str:
+        return self.fingerprint
+
+    def _sanitize_status_error(self, exc: openai.APIStatusError) -> AIError:
+        from termi_smart_chat.ai.openai_chat import _status_message
+        from termi_smart_chat.util.logging import sanitize
+
+        text = _status_message(exc)
+        for secret in (self.bot.api_key.get_secret_value(), self.config.tavily.api_key.get_secret_value()):
+            if secret:
+                text = text.replace(secret, "***")
+        return AIError(sanitize(text), exc.status_code)
+
+    async def complete_text(
+        self,
+        messages: list[dict],
+        *,
+        max_output_tokens: int | None = None,
+    ) -> str:
+        try:
+            async with asyncio.timeout(self.ai.timeout_seconds):
+                text, _usage = await self.transport.complete_text(messages, max_output_tokens=max_output_tokens)
+                return text
+        except TimeoutError:
+            raise AIIncomplete() from None
+        except openai.APIStatusError as exc:
+            raise self._sanitize_status_error(exc) from None
+        except openai.APIError:
+            raise AIIncomplete() from None
+
+    async def compact_native(
+        self,
+        input_items: list[dict],
+        *,
+        instructions: str | None = None,
+    ) -> list[dict]:
+        try:
+            async with asyncio.timeout(self.ai.timeout_seconds):
+                items, _usage = await self.transport.compact_native(input_items, instructions=instructions)
+                return items
+        except NativeCompactionUnsupported:
+            raise
+        except TimeoutError:
+            raise AIIncomplete() from None
+        except openai.APIStatusError as exc:
+            raise self._sanitize_status_error(exc) from None
+        except openai.APIError:
+            raise AIIncomplete() from None
 
     def _preview(self, value: object, limit: int = 1200) -> str:
         from termi_smart_chat.util.logging import sanitize
@@ -63,7 +114,16 @@ class ToolCallingProvider(AIProvider):
             history = self.contexts.history(request.session_id, self.bot.name, self.fingerprint,
                                             {t.message_id for t in turns if t.message_id is not None})
         messages = []
+        prefix_inserted = False
         for turn in turns:
+            if (
+                not prefix_inserted
+                and request
+                and request.compacted_prefix
+                and turn.role != "system"
+            ):
+                messages.extend(dict(item) for item in request.compacted_prefix)
+                prefix_inserted = True
             saved = history.get(turn.message_id)
             if saved:
                 for item in saved:
@@ -76,11 +136,19 @@ class ToolCallingProvider(AIProvider):
                         messages.append(item)
             elif turn.role == "assistant" and (self.tool or self.bot.type == "openai_responses"):
                 # Missing/incompatible protocol history begins a fresh epoch; never invent reasoning.
-                messages = [m for m in messages if m.get("role") == "system"]
+                messages = [m for m in messages if m.get("role") == "system" or m.get("type") == "compaction"]
             else:
                 messages.append(turn.model_dump())
+        if not prefix_inserted and request and request.compacted_prefix:
+            messages.extend(dict(item) for item in request.compacted_prefix)
         if self.tool:
             messages.insert(0, {"role": "system", "content": SEARCH_PROMPT})
+        if request is not None:
+            messages = fold_old_tool_results(
+                messages,
+                keep_recent_messages=request.keep_recent_protocol_turns,
+                max_chars=request.fold_tool_result_chars,
+            )
         return messages
 
     async def _run(self, turns: list[ChatTurn], request: AIChatRequest | None) -> AsyncIterator[str]:
@@ -132,6 +200,14 @@ class ToolCallingProvider(AIProvider):
                             complete = event
                     if complete is None:
                         raise AIIncomplete()
+                    if (
+                        round_index == 1
+                        and request is not None
+                        and request.on_usage is not None
+                        and complete.usage is not None
+                        and complete.usage.input_tokens > 0
+                    ):
+                        request.on_usage(list(messages), complete.usage.input_tokens)
                     logger.info("AI round output: bot={} round={} calls={} output={}", self.bot.name,
                                 round_index, len(complete.calls), self._protocol_preview(complete.items))
                     for item in complete.items:
@@ -180,14 +256,7 @@ class ToolCallingProvider(AIProvider):
             status = "timeout"
             raise AIIncomplete() from None
         except openai.APIStatusError as exc:
-            # Keep the existing useful error message, but remove both provider credentials.
-            from termi_smart_chat.ai.openai_chat import _status_message
-            text = _status_message(exc)
-            for secret in (self.bot.api_key.get_secret_value(), self.config.tavily.api_key.get_secret_value()):
-                if secret:
-                    text = text.replace(secret, "***")
-            from termi_smart_chat.util.logging import sanitize
-            raise AIError(sanitize(text), exc.status_code) from None
+            raise self._sanitize_status_error(exc) from None
         except openai.APIError:
             raise AIIncomplete() from None
         except (AIError, AIIncomplete):

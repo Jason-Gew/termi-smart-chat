@@ -194,7 +194,7 @@ web_search:
 
 | Shortcut | Action |
 |---|---|
-| `Enter` / `Shift+Enter` (`Ctrl+J`) | Send message / Insert newline |
+| `Enter` / `Shift+Enter` | Send message / Insert newline |
 | `Ctrl+N` / `Ctrl+Shift+N` | New direct chat (import invite) / New AI conversation |
 | `Ctrl+G` | Create group (E2EE group or Local AI group) |
 | `Ctrl+K` | Search contacts, groups, remarks, and AI Bots |

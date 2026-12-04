@@ -217,9 +217,9 @@ MainScreen Tooltip {
     color: $accent;
 }
 
-/* 机器人回复结束后留出一行，避免和后面的消息或输入框贴在一起。 */
+/* 机器人回复前后各留出一行，避免和相邻消息或输入框贴在一起。 */
 .message.-bot {
-    margin-bottom: 1;
+    margin: 1 0 1 0;
 }
 
 .message-status {
