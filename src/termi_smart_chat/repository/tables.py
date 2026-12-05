@@ -147,7 +147,7 @@ file_transfer = Table(
     Column("direction", TEXT, nullable=False),
     Column("file_name", TEXT, nullable=False),
     Column("mime_type", TEXT),
-    Column("size_bytes", Integer, CheckConstraint("size_bytes BETWEEN 0 AND 104857600"), nullable=False),
+    Column("size_bytes", Integer, CheckConstraint("size_bytes BETWEEN 0 AND 1073741824"), nullable=False),
     Column("sha256", TEXT, nullable=False),
     Column("chunk_size", Integer, CheckConstraint("chunk_size > 0"), nullable=False),
     Column("chunk_count", Integer, CheckConstraint("chunk_count >= 0"), nullable=False),
@@ -155,6 +155,7 @@ file_transfer = Table(
     Column("received_bits", BLOB, nullable=False, server_default=text("X''")),
     Column("local_path", TEXT, nullable=False),
     Column("status", TEXT, nullable=False),
+    Column("transport", TEXT, nullable=False, server_default=text("'mqtt'")),
     *_timestamps(),
     CheckConstraint("done_chunks BETWEEN 0 AND chunk_count"),
 )

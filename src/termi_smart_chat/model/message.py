@@ -8,8 +8,10 @@ from termi_smart_chat.model.sessions import GroupState
 from termi_smart_chat.model.user_meta import Invite, SenderKeys
 
 ENVELOPE_VERSION = 1
+SUPPORTED_ENVELOPE_VERSIONS = frozenset({ENVELOPE_VERSION})
 MAX_ENVELOPE_BYTES = 2 * 1024 * 1024
-# broker.emqx.io 的 CONNACK 允许 1MB，但约 466KB 的 QoS 1 报文会把 TCP 连接掐断，
+MAX_FILE_BYTES = 1024 * 1024 * 1024
+# 部分Broker 的 CONNACK 允许 1MB，但约 466KB 的 QoS 1 报文会把 TCP 连接掐断，
 # 未确认的分片又会被持久会话反复重投。客户端声明并遵守这个上限。
 CLIENT_MAX_PACKET = 64 * 1024
 
@@ -33,6 +35,9 @@ class MessageStatus(StrEnum):
 class EnvelopeType(StrEnum):
     TEXT = "text"
     FILE = "file"
+    FILE_INLINE = "file_inline"
+    FILE_P2P_OFFER = "file_p2p_offer"
+    FILE_P2P_ANSWER = "file_p2p_answer"
     FILE_CHUNK = "file_chunk"
     FILE_ACK = "file_ack"
     FILE_RESUME = "file_resume"
@@ -58,7 +63,8 @@ class EnvelopeType(StrEnum):
 
 
 INBOX_TYPES = frozenset({
-    EnvelopeType.TEXT, EnvelopeType.FILE, EnvelopeType.FILE_CHUNK,
+    EnvelopeType.TEXT, EnvelopeType.FILE, EnvelopeType.FILE_INLINE,
+    EnvelopeType.FILE_P2P_OFFER, EnvelopeType.FILE_P2P_ANSWER, EnvelopeType.FILE_CHUNK,
     EnvelopeType.FILE_ACK, EnvelopeType.FILE_RESUME, EnvelopeType.FILE_COMPLETE, EnvelopeType.FILE_CANCEL,
     EnvelopeType.CONTACT_REQUEST, EnvelopeType.CONTACT_ACCEPT,
     EnvelopeType.GROUP_INVITE, EnvelopeType.GROUP_KEY, EnvelopeType.GROUP_REMOVED,
@@ -70,7 +76,8 @@ BASE_KEY_TYPES = frozenset({
     EnvelopeType.CONTACT_REQUEST, EnvelopeType.CONTACT_ACCEPT, EnvelopeType.CONTACT_DELETE,
 })
 DIRECT_CHAT_TYPES = frozenset({
-    EnvelopeType.TEXT, EnvelopeType.FILE, EnvelopeType.FILE_CHUNK,
+    EnvelopeType.TEXT, EnvelopeType.FILE, EnvelopeType.FILE_INLINE,
+    EnvelopeType.FILE_P2P_OFFER, EnvelopeType.FILE_P2P_ANSWER, EnvelopeType.FILE_CHUNK,
     EnvelopeType.FILE_ACK, EnvelopeType.FILE_RESUME, EnvelopeType.FILE_COMPLETE, EnvelopeType.FILE_CANCEL,
     EnvelopeType.PSK_OFF, EnvelopeType.PING, EnvelopeType.PONG,
 })
@@ -147,10 +154,44 @@ class FilePayload(_Payload):
     file_uuid: str
     name: str
     mime_type: str | None = None
-    size_bytes: int = Field(ge=0, le=100 * 1024 * 1024)
+    size_bytes: int = Field(ge=0, le=MAX_FILE_BYTES)
     sha256: str
     chunk_size: int = Field(gt=0)
     chunk_count: int = Field(ge=0)
+
+
+class FileInlinePayload(_Payload):
+    file_uuid: str
+    name: str
+    mime_type: str | None = None
+    size_bytes: int = Field(ge=0, le=64 * 1024)
+    sha256: str
+    data: B64Bytes
+
+
+class FileP2POfferPayload(_Payload):
+    file_uuid: str
+    name: str
+    mime_type: str | None = None
+    size_bytes: int = Field(ge=0, le=MAX_FILE_BYTES)
+    sha256: str
+    chunk_size: int = Field(gt=0)
+    chunk_count: int = Field(ge=0)
+    offer_nonce: B64Bytes
+    ice_ufrag: str
+    ice_pwd: str
+    candidates: list[str] = []
+
+
+class FileP2PAnswerPayload(_Payload):
+    file_uuid: str
+    accepted: bool
+    reason: str | None = None
+    cert_fp: str | None = None
+    answer_nonce: B64Bytes | None = None
+    ice_ufrag: str | None = None
+    ice_pwd: str | None = None
+    candidates: list[str] = []
 
 
 class FileChunkPayload(_Payload):
@@ -235,6 +276,9 @@ class AnnouncementPayload(_Payload):
 PAYLOAD_TYPES: dict[EnvelopeType, type[BaseModel]] = {
     EnvelopeType.TEXT: TextPayload,
     EnvelopeType.FILE: FilePayload,
+    EnvelopeType.FILE_INLINE: FileInlinePayload,
+    EnvelopeType.FILE_P2P_OFFER: FileP2POfferPayload,
+    EnvelopeType.FILE_P2P_ANSWER: FileP2PAnswerPayload,
     EnvelopeType.FILE_CHUNK: FileChunkPayload,
     EnvelopeType.FILE_ACK: FileAckPayload,
     EnvelopeType.FILE_RESUME: FileAckPayload,

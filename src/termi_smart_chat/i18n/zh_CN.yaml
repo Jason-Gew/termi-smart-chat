@@ -86,6 +86,9 @@ chat:
   empty: 选择联系人、群聊或 Bot 开始聊天。
   open: 打开
   resend: 重新发送
+  accept_transfer: 接受
+  reject_transfer: 拒绝
+  awaiting_accept: 等待确认接收…
   cancel_transfer: 取消
   cancelled: 已取消
   failed: 发送失败
@@ -369,6 +372,13 @@ error:
   file_ack_timeout: 对方没有确认接收，文件发送已停止。
   file_cancelled: 文件传输已取消。
   cannot_cancel_transfer: 当前文件传输无法取消。
+  cannot_accept_transfer: 当前文件传输无法接受。
+  p2p_failed_suggest_turn: P2P 直连失败（>10 MiB 不降级 MQTT），请尝试在同局域网重试或在 config.yaml 中配置 TURN 服务器。
+  p2p_peer_rejected: 对方拒绝了该文件传输。
+  p2p_peer_file_too_large: 文件超过了对方设置的大小上限，已被拒绝。
+  file_transfer_failed: 文件传输失败或完整性校验未通过。
+  envelope_version_newer: "收到协议版本 v{version} 的消息（当前仅支持 v{supported}），建议升级客户端，可能存在不匹配版本的消息。"
+  envelope_version_unsupported: "收到不支持的协议版本 v{version} 消息，已拒绝。"
   clipboard_no_image: 剪贴板中没有可用的图片或本地文件。
   link_unsupported: 仅支持打开 http 或 https 外部链接。
   message_not_found: 消息不存在。
@@ -516,7 +526,7 @@ setup:
   notify_mode_bell: "终端响铃 (BEL)"
   notify_mode_osc: "终端桌面通知 (OSC)"
   notify_mode_both: "响铃 + 桌面通知"
-  max_file_mb: "单文件大小上限 (1–100 MiB)"
+  max_file_mb: "单文件大小上限 (1–1024 MiB)"
   add_broker: "新增 Broker"
   edit_broker: "编辑 Broker"
   toggle_broker: "启用 / 停用"

@@ -179,6 +179,7 @@ class UiEffects:
     upsert_message: Message | None = None
     remove_message_id: int | None = None
     update_transfer: FileTransfer | None = None
+    update_transfer_speed_bps: float | None = None
     broker_statuses: dict[str, BrokerStatus] | None = None
     pending_count: int | None = None
     alert_new_request: bool = False

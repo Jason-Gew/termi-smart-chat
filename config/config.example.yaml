@@ -10,7 +10,7 @@ app:
   theme: ansi-dark             # 默认主题：内置主题名，或 config/themes/*.yaml 中的自定义主题名
   font_size: null              # 字符高度（像素），取值 8~72；null 表示不改终端字体
                                # 只对经典 Windows 控制台生效。Windows Terminal 和 Cursor 终端自己决定字号
-  max_file_mb: 20              # 单文件上限，取值 1~100
+  max_file_mb: 20              # 单文件上限，取值 1~1024
   notification_mode: bell      # 终端提醒方式：none / bell / osc / both
   enable_keystore: true        # true 时由向导与设置把 API Key / Broker 密码加密存入 key/<uuid>/keystore.enc，config.yaml 仅保存 keystore:<ref> 引用；false 维持原明文模式
   log_level: INFO              # 控制台日志级别；文件固定 DEBUG
@@ -32,7 +32,11 @@ brokers:
     transport: tcp             # tcp / websockets
     ws_path: /mqtt             # 仅 transport 为 websockets 时使用
     tls: true
+    tls_min_version: "1.2"     # 最低 TLS 版本（1.2 / 1.3），默认 1.2 并优先协商 TLS 1.3
     ca_certs: "<broker.emqx.io-ca.crt>" # Need to download from https://www.emqx.com/en/mqtt/public-mqtt5-broker
+    # client_cert: null        # 私有 Broker 双向认证（mTLS）客户端证书 PEM 路径，可选
+    # client_key: null         # 私有 Broker 双向认证客户端私钥 PEM 路径，需与 client_cert 成对配置
+    # client_key_password: null # 加密私钥口令，可选（支持 KeyStore 加密托管）
     username: "<broker-username>"
     password: "<broker-password>"
     client_id: null            # 默认为 tsc-<用户 UUID 的 hex>，必须保持稳定
@@ -122,4 +126,23 @@ web_search:
     api_key: "<tavily-api-key>"
     search_depth: advanced
     max_results: 5
+
+# P2P 点对点文件传输（默认开箱即用，无默认中继服务器；整段可省略）
+file_transfer:
+  enabled: true
+  # 仅用于 NAT 公网地址探测（不转发任何文件数据）；置空 [] 可完全禁用外部请求，仅局域网直连
+  stun:
+    - stun.cloudflare.com:3478
+    - stun.l.google.com:19302
+  # 默认无中继服务器（null）。仅当对称 NAT / 严苛防火墙无法直连时按需填写自建 TURN（如 coturn）：
+  # turn:
+  #   server: turn.example.com:3478
+  #   username: "<turn-username>"
+  #   password: "<turn-password>"   # 开启 enable_keystore 时自动加密托管至 keystore.enc
+  #   transport: udp                # udp / tcp
+  turn: null
+  inline_max_kb: 24           # ≤24 KiB 极小文件直接随 MQTT 单包内联，免切分免打洞
+  mqtt_fallback_max_mb: 10    # P2P 失败时，≤10 MiB 自动回退 MQTT；>10 MiB 报错并提示配 TURN
+  confirm_above_mb: 50        # 接收端 >50 MiB 的文件需在卡片点击「接受」后再开始 P2P 传输
+  p2p_timeout_seconds: 12     # ICE 打洞 + QUIC 握手超时（秒）
 

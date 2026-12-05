@@ -3,11 +3,19 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+from loguru import logger
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from termi_smart_chat.service import encryption
+
+
+@pytest.fixture(autouse=True)
+def _reset_loguru_handlers():
+    """避免前序测试（如调用 main()）把 loguru 绑定到 pytest 已关闭的临时 capsys 流。"""
+    yield
+    logger.remove()
 
 
 @pytest.fixture(autouse=True)

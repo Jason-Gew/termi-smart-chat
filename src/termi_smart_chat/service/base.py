@@ -243,6 +243,10 @@ class BrokerManager(ABC):
         """每次某个 Broker 连接成功后，在事件循环中调用 listener(broker_name)。"""
         ...
 
+    def presence_generation(self, broker: str) -> int:
+        """返回指定 Broker 当前连接使用的跨重启单调 Presence 代次。"""
+        return 0
+
 
 class Messenger(ABC):
     """构造、加密并发布业务信封。"""
@@ -572,6 +576,16 @@ class FileService(ABC):
         ...
 
     @abstractmethod
+    async def accept_transfer(self, message_id: int) -> None:
+        """接受处于待确认状态的大文件传输并启动 P2P 接收。"""
+        ...
+
+    @abstractmethod
+    async def reject_transfer(self, message_id: int) -> None:
+        """拒绝处于待确认状态的大文件传输并通知对端。"""
+        ...
+
+    @abstractmethod
     async def cancel_transfer(self, message_id: int) -> None:
         """取消正在进行中的文件发送或接收，并尽力通知对端。"""
         ...
@@ -590,3 +604,7 @@ class FileService(ABC):
     async def run(self) -> None:
         """接收超时监控。"""
         ...
+
+    async def close(self) -> None:
+        """释放活跃的 P2P 连接与文件句柄。"""
+        return None

@@ -137,14 +137,15 @@ CREATE TABLE file_transfer (
     file_name       TEXT    NOT NULL,                       -- 原始文件名，仅用于显示
     mime_type       TEXT,
     size_bytes      INTEGER NOT NULL
-                    CHECK (size_bytes BETWEEN 0 AND 104857600),  -- 硬上限 100 MiB
+                    CHECK (size_bytes BETWEEN 0 AND 1073741824), -- 硬上限 1024 MiB
     sha256          TEXT    NOT NULL,                       -- 十六进制
     chunk_size      INTEGER NOT NULL CHECK (chunk_size > 0),
     chunk_count     INTEGER NOT NULL CHECK (chunk_count >= 0),
     done_chunks     INTEGER NOT NULL DEFAULT 0,             -- 已确认发送 / 已接收的块数
     received_bits   BLOB    NOT NULL DEFAULT X'',           -- 点对点已落盘或已确认的片号位图
     local_path      TEXT    NOT NULL,                       -- 发送：原文件路径；接收：file/<uuid>/<安全文件名>
-    status          TEXT    NOT NULL,                       -- sending / receiving / stalled / done / failed
+    status          TEXT    NOT NULL,                       -- pending_accept / sending / receiving / stalled / done / failed / cancelled
+    transport       TEXT    NOT NULL DEFAULT 'mqtt',        -- mqtt / mqtt_inline / p2p_quic / p2p_turn
     created_at      TEXT    NOT NULL
                     DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     updated_at      TEXT    NOT NULL

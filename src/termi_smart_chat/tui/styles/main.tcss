@@ -760,7 +760,20 @@ MainScreen.-short #log-panel { layer: overlay; dock: bottom; position: absolute;
     margin: 0 1 0 0;
 }
 
-/* File cancel button */
+/* File transfer action buttons */
+.file-accept {
+    height: 1;
+    min-height: 1;
+    min-width: 0;
+    width: auto;
+    border: none;
+    padding: 0 1;
+    margin: 0 1 0 0;
+    background: $primary;
+    color: $background;
+}
+
+.file-reject,
 .file-cancel {
     height: 1;
     min-height: 1;

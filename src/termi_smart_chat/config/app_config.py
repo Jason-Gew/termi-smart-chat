@@ -7,6 +7,7 @@ from yaml import safe_load
 
 from termi_smart_chat.config.llm_config import AIConfig
 from termi_smart_chat.config.ai_tool_config import WebSearchConfig
+from termi_smart_chat.config.file_transfer_config import FileTransferConfig
 from termi_smart_chat.config.mqtt_config import BrokerConfig
 from termi_smart_chat.config.bootstrap import create_default_config, placeholder_paths
 
@@ -25,7 +26,7 @@ class AppSection(BaseModel):
     sidebar_right_width: int = Field(default=34, ge=24, le=80)
     # 控制台字符高度（像素）。None 表示不改终端字体。
     font_size: int | None = Field(default=None, ge=8, le=72)
-    max_file_mb: int = Field(default=20, ge=1, le=100)
+    max_file_mb: int = Field(default=20, ge=1, le=1024)
     notification_mode: NotificationMode = "bell"
     enable_keystore: bool = False
     log_level: LogLevel = "INFO"
@@ -104,6 +105,7 @@ class AppConfig(BaseModel):
     brokers: list[BrokerConfig] = []
     ai: AIConfig = AIConfig()
     web_search: WebSearchConfig = WebSearchConfig()
+    file_transfer: FileTransferConfig = FileTransferConfig()
 
     @model_validator(mode="after")
     def _check(self) -> "AppConfig":
@@ -152,11 +154,13 @@ def load_app_config(root: Path = PROJECT_ROOT) -> AppConfig:
     config = AppConfig.model_validate(raw_config)
     config.app.log_dir = str(paths.resolve(config.app.log_dir))
     for broker in config.brokers:
-        if broker.ca_certs:
-            ca = paths.resolve(broker.ca_certs)
-            if broker.enabled and not ca.is_file():
-                raise ValueError(f"broker {broker.name}: ca_certs not found: {ca}")
-            broker.ca_certs = str(ca)
+        for attr in ("ca_certs", "client_cert", "client_key"):
+            raw_path = getattr(broker, attr)
+            if raw_path:
+                resolved = paths.resolve(raw_path)
+                if broker.enabled and not resolved.is_file():
+                    raise ValueError(f"broker {broker.name}: {attr} not found: {resolved}")
+                setattr(broker, attr, str(resolved))
     _config, _paths = config, paths
     return config
 

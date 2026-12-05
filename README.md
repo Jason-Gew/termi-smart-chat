@@ -47,7 +47,7 @@ For the complete cryptographic design and threat-model boundaries, see [Security
 ### 1-on-1 Direct Chat
 - **Zero-Trust Pairing**: Share signed invite strings (`tsc://invite/...`) or QR code PNGs (`Ctrl+E` / `Ctrl+N`) with identity fingerprint verification.
 - **Rich Everyday Messaging**: Quote-reply with jump-to-original, local contact remarks, unread counters `(1)`–`(99+)`, presence status (`online` / `inactive` / `offline`), and offline send warnings.
-- **Encrypted File & Image Sharing**: Chunked E2EE file transfer (`Ctrl+U`, configurable `1–100 MiB`) plus direct clipboard image paste (`Alt+V` / `Ctrl+Shift+V`).
+- **Encrypted File & Image Sharing**: Direct P2P QUIC/TLS 1.3 file streaming (`aioice` + `aioquic`, `Ctrl+U`, configurable `1–1024 MiB`, manual Accept/Reject confirmation for `>50 MiB`, single-packet inline for `≤24 KiB`, automatic MQTT fallback for `≤10 MiB`, zero default relay servers) plus direct clipboard image paste (`Alt+V` / `Ctrl+Shift+V`).
 
 ### Group Chat (E2EE & Local AI Groups)
 - **E2EE Team Groups**: Up to 30 members (humans + AI Bots), owner-managed membership with automatic **group key rotation**, group announcements, `@mention` completion, session pinning, and per-chat alert modes (`All` / `@Mentions only` / `Mute`).

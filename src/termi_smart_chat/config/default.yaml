@@ -61,3 +61,14 @@ web_search:
     api_key: ""              # 启用搜索前填写自己的 Tavily API Key
     search_depth: advanced
     max_results: 5
+
+file_transfer:
+  enabled: true
+  stun:
+    - stun.cloudflare.com:3478
+    - stun.l.google.com:19302
+  turn: null                 # 默认无中继服务器；对称 NAT 无法直连时按需配置自建 TURN
+  inline_max_kb: 24
+  mqtt_fallback_max_mb: 10
+  confirm_above_mb: 50
+  p2p_timeout_seconds: 12

@@ -11,12 +11,20 @@ class TransferDirection(StrEnum):
 
 
 class TransferStatus(StrEnum):
+    PENDING_ACCEPT = "pending_accept"
     SENDING = "sending"
     RECEIVING = "receiving"
     STALLED = "stalled"
     DONE = "done"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+class TransferTransport(StrEnum):
+    MQTT = "mqtt"
+    MQTT_INLINE = "mqtt_inline"
+    P2P_QUIC = "p2p_quic"
+    P2P_TURN = "p2p_turn"
 
 
 class FileTransfer(BaseModel):
@@ -35,5 +43,6 @@ class FileTransfer(BaseModel):
     received_bits: bytes = b""
     local_path: str
     status: TransferStatus
+    transport: TransferTransport = TransferTransport.MQTT
     created_at: UtcDatetime
     updated_at: UtcDatetime

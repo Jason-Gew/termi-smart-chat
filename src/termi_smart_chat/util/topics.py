@@ -76,6 +76,13 @@ def user_uuid_of_presence(topic: str) -> str | None:
     return None
 
 
+def topic_prefix_of_presence(topic: str) -> str | None:
+    parts = topic.split("/")
+    if len(parts) >= 4 and parts[-1] == "presence" and parts[-3] == "u" and parts[0]:
+        return "/".join(parts[:-3])
+    return None
+
+
 def direct_session_uuid(uuid_a: str, uuid_b: str) -> str:
     return new_uuid5(TSC_NAMESPACE, "/".join(sorted([uuid_a, uuid_b])))
 

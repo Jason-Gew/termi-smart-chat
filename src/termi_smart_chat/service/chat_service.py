@@ -12,9 +12,9 @@ from termi_smart_chat.model.events import MessageChanged, MessageDeleted, Notice
 from termi_smart_chat.model.exception import CryptoError, DomainError
 from termi_smart_chat.model.journal import TERMINAL_STATES, JournalEntry, JournalState, JournalStateType, PendingRequest
 from termi_smart_chat.model.message import (
-    BASE_KEY_TYPES, CONTACT_CONTROL_TYPES, DIRECT_CHAT_TYPES, GROUP_TYPES, INBOX_TYPES, PAYLOAD_TYPES,
-    SENDER_KEYS_TYPES, EmptyPayload, Envelope, EnvelopeType, IncomingMessage, Message, MessageStatus, MessageType,
-    TextPayload,
+    BASE_KEY_TYPES, CONTACT_CONTROL_TYPES, DIRECT_CHAT_TYPES, ENVELOPE_VERSION, GROUP_TYPES, INBOX_TYPES,
+    PAYLOAD_TYPES, SENDER_KEYS_TYPES, SUPPORTED_ENVELOPE_VERSIONS, EmptyPayload, Envelope, EnvelopeType,
+    IncomingMessage, Message, MessageStatus, MessageType, TextPayload,
 )
 from termi_smart_chat.model.sessions import MemberRole, NotifyMode, Session, SessionActivity, SessionStatus, SessionType
 from termi_smart_chat.model.user_meta import User, UserType
@@ -70,6 +70,7 @@ class MqttChatService(ChatService):
         self._seen: OrderedDict[str, None] = OrderedDict()
         self._waiting: dict[str, dict[str, tuple[IncomingMessage, datetime]]] = {}
         self._pending: dict[str, tuple[PendingRequest, InboundContext]] = {}
+        self._notified_versions: set[int] = set()
 
     # -------------------------------- wiring -------------------------------- #
 
@@ -154,13 +155,16 @@ class MqttChatService(ChatService):
                        prior: JournalState | None) -> None:
         try:
             envelope = await asyncio.to_thread(Envelope.model_validate_json, incoming.payload)
+
         except ValidationError:
             logger.warning("invalid envelope from {} ({} bytes)", incoming.broker, len(incoming.payload))
             await self._append(journal_id, rejected("invalid_envelope"), prior)
             return
+
         with message_context(envelope.uuid):
             try:
                 state = await self._dispatch(incoming, envelope, journal_id, first_received_at, prior)
+
             except DomainError as e:
                 logger.warning("processing failed: {}", e.error_code)
                 state = rejected(e.error_code)
@@ -168,6 +172,7 @@ class MqttChatService(ChatService):
                 group = self._waiting.setdefault(state.group_uuid or "", {})
                 if len(group) < WAITING_PER_GROUP:
                     group[journal_id] = (incoming, first_received_at)
+
             await self._append(journal_id, state, prior)
 
     async def _append(self, journal_id: str | None, state: JournalState, prior: JournalState | None) -> None:
@@ -190,6 +195,27 @@ class MqttChatService(ChatService):
 
     async def _dispatch(self, incoming: IncomingMessage, envelope: Envelope, journal_id: str | None,
                         first_received_at: datetime, prior: JournalState | None) -> JournalState:
+        if envelope.version not in SUPPORTED_ENVELOPE_VERSIONS:
+            logger.warning(
+                "reject unsupported envelope version {} (supported: {})",
+                envelope.version,
+                sorted(SUPPORTED_ENVELOPE_VERSIONS),
+            )
+            if envelope.version not in self._notified_versions:
+                self._notified_versions.add(envelope.version)
+                if envelope.version > ENVELOPE_VERSION:
+                    self._sink.emit(Notice(
+                        level="warning",
+                        key="error.envelope_version_newer",
+                        params={"version": str(envelope.version), "supported": str(ENVELOPE_VERSION)},
+                    ))
+                else:
+                    self._sink.emit(Notice(
+                        level="warning",
+                        key="error.envelope_version_unsupported",
+                        params={"version": str(envelope.version)},
+                    ))
+            return rejected("unsupported_version")
         cfg = self._config.broker(incoming.broker)
         contact_ctrl_sender = (
             sender_uuid_of_contact_control(incoming.topic, cfg.topic_prefix, self._me.uuid)
@@ -402,7 +428,7 @@ class MqttChatService(ChatService):
             self._pending.pop(request_uuid, None)
             self._sink.emit(PendingRequestsChanged(requests=self.list_pending()))
 
-    # ---------------------------------------------------------------- sessions & sending
+    # -------------------------------- sessions & sending --------------------------------#
 
     def get_or_create_direct(self, peer: User) -> Session:
         session_uuid = direct_session_uuid(self._me.uuid, peer.uuid)

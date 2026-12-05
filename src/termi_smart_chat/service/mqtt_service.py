@@ -1,8 +1,9 @@
 import asyncio
-import json
 import queue
 import socket
+import ssl
 import threading
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -16,23 +17,44 @@ from paho.mqtt.subscribeoptions import SubscribeOptions
 from termi_smart_chat.config.app_config import AppConfig
 from termi_smart_chat.config.mqtt_config import BrokerConfig, Transport
 from termi_smart_chat.model.broker import BrokerStatus
+from termi_smart_chat.model.constant import (
+    MQTT_ACK_TIMEOUT,
+    MQTT_DEFAULT_MAX_PACKET,
+    MQTT_HANDOFF_MAX,
+    MQTT_QUEUE_MAX_BYTES,
+    MQTT_QUEUE_MAX_ITEMS,
+    MQTT_STOP_JOIN_SECONDS,
+    MQTT_SUBSCRIBE_QOS,
+)
 from termi_smart_chat.model.events import BrokerStatusChanged
 from termi_smart_chat.model.exception import BrokerRejected, BrokerUnavailable, SubscribeError
 from termi_smart_chat.model.message import CLIENT_MAX_PACKET, MAX_ENVELOPE_BYTES, IncomingMessage
 from termi_smart_chat.model.user_meta import User
-from termi_smart_chat.service.base import BrokerManager, EventSink, ack_rejection
+from termi_smart_chat.service.base import BrokerManager, CryptoService, EventSink, ack_rejection
+from termi_smart_chat.service.presence_service import build_presence_payload
 from termi_smart_chat.util.id_generator import compact_uuid
 from termi_smart_chat.util.logging import sanitize
 from termi_smart_chat.util.time import utc_now
 from termi_smart_chat.util.topics import is_retain_allowed, presence_topic
 
-DEFAULT_MAX_PACKET = 1024 * 1024
-ACK_TIMEOUT = 30.0
-QUEUE_MAX_ITEMS = 256
-QUEUE_MAX_BYTES = 32 * 1024 * 1024
-HANDOFF_MAX = 64
-STOP_JOIN_SECONDS = 2.0
-SUBSCRIBE_QOS = 1
+
+def _build_tls_context(cfg: BrokerConfig) -> ssl.SSLContext:
+    """Build an explicit TLS >= 1.2 (preferring TLS 1.3) client SSLContext with optional mTLS."""
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.minimum_version = (
+        ssl.TLSVersion.TLSv1_3 if cfg.tls_min_version == "1.3" else ssl.TLSVersion.TLSv1_2
+    )
+    ctx.maximum_version = ssl.TLSVersion.MAXIMUM_SUPPORTED
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    ctx.check_hostname = True
+    if cfg.ca_certs:
+        ctx.load_verify_locations(cafile=cfg.ca_certs)
+    else:
+        ctx.load_default_certs()
+    if cfg.client_cert and cfg.client_key:
+        pwd = cfg.client_key_password.get_secret_value() if cfg.client_key_password is not None else None
+        ctx.load_cert_chain(certfile=cfg.client_cert, keyfile=cfg.client_key, password=pwd)
+    return ctx
 
 
 @dataclass
@@ -41,10 +63,11 @@ class _Conn:
     client: mqtt.Client | None = None
     connected: bool = False
     generation: int = 0
+    presence_gen: int = 0
     last_error: str | None = None
     next_retry_at: datetime | None = None
     retry_delay: int = 1
-    max_packet: int = DEFAULT_MAX_PACKET
+    max_packet: int = MQTT_DEFAULT_MAX_PACKET
     desired: set[str] = field(default_factory=set)
     client_id: str = ""
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -55,13 +78,14 @@ class _Conn:
 
 class PahoBrokerManager(BrokerManager):
 
-    def __init__(self, config: AppConfig, sink: EventSink) -> None:
+    def __init__(self, config: AppConfig, sink: EventSink, *, crypto: CryptoService | None = None) -> None:
         self._config = config
         self._sink = sink
+        self._crypto = crypto
         self._conns: dict[str, _Conn] = {b.name: _Conn(cfg=b) for b in config.brokers}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._queue: asyncio.Queue[IncomingMessage] | None = None
-        self._handoff: queue.Queue[IncomingMessage | None] = queue.Queue(maxsize=HANDOFF_MAX)
+        self._handoff: queue.Queue[IncomingMessage | None] = queue.Queue(maxsize=MQTT_HANDOFF_MAX)
         self._pump: threading.Thread | None = None
         self._queued_bytes = 0
         self._bytes_cond = threading.Condition()
@@ -72,8 +96,8 @@ class PahoBrokerManager(BrokerManager):
 
     async def start(self, user: User) -> None:
         self._loop = asyncio.get_running_loop()
-        self._queue = asyncio.Queue(maxsize=QUEUE_MAX_ITEMS)
-        self._handoff = queue.Queue(maxsize=HANDOFF_MAX)
+        self._queue = asyncio.Queue(maxsize=MQTT_QUEUE_MAX_ITEMS)
+        self._handoff = queue.Queue(maxsize=MQTT_HANDOFF_MAX)
         self._queued_bytes = 0
         self._stopping = False
         self._ensure_pump()
@@ -85,8 +109,9 @@ class PahoBrokerManager(BrokerManager):
     def _ensure_pump(self) -> None:
         if self._pump is not None and self._pump.is_alive():
             return
-        self._pump = threading.Thread(target=self._pump_incoming, name="mqtt-incoming", daemon=True)
-        self._pump.start()
+        pump = threading.Thread(target=self._pump_incoming, name="mqtt-incoming", daemon=True)
+        self._pump = pump
+        pump.start()
 
     def _start_conn(self, conn: _Conn, user: User) -> None:
         cfg = conn.cfg
@@ -102,11 +127,24 @@ class PahoBrokerManager(BrokerManager):
         if cfg.transport == Transport.WEBSOCKETS:
             client.ws_set_options(path=cfg.ws_path)
         if cfg.tls:
-            client.tls_set(ca_certs=cfg.ca_certs)
+            client.tls_set_context(_build_tls_context(cfg))
         if cfg.username is not None and cfg.password is not None:
             client.username_pw_set(cfg.username, cfg.password.get_secret_value())
-        client.will_set(presence_topic(cfg.topic_prefix, user.uuid), json.dumps({"type": "exit"}), qos=1,
-                        retain=False)
+        conn.presence_gen = max(conn.presence_gen + 1, int(time.time() * 1000))
+        now = utc_now()
+        lwt_exp = now + timedelta(hours=max(cfg.session_expiry_hours, 24) + 24)
+        will_payload = build_presence_payload(
+            user.uuid,
+            "exit",
+            topic_prefix=cfg.topic_prefix,
+            gen=conn.presence_gen,
+            seq=0,
+            at=now,
+            exp=lwt_exp,
+            lwt=True,
+            crypto=self._crypto,
+        )
+        client.will_set(presence_topic(cfg.topic_prefix, user.uuid), will_payload, qos=1, retain=False)
         client.reconnect_delay_set(1, 60)
         client.on_connect = lambda c, u, f, rc, p: self._on_connect(conn, f, rc, p)
         client.on_connect_fail = lambda c, u: self._on_connect_fail(conn)
@@ -134,7 +172,7 @@ class PahoBrokerManager(BrokerManager):
             pass
         pump = self._pump
         if pump is not None:
-            await asyncio.to_thread(pump.join, STOP_JOIN_SECONDS)
+            await asyncio.to_thread(pump.join, MQTT_STOP_JOIN_SECONDS)
         for conn in self._conns.values():
             client = conn.client
             conn.client = None
@@ -145,7 +183,7 @@ class PahoBrokerManager(BrokerManager):
     def add_connect_listener(self, listener: Callable[[str], Awaitable[None]]) -> None:
         self._listeners.append(listener)
 
-    # ---------------------------------------------------------------- paho callbacks (network thread)
+    # -------------------------------- paho callbacks (network thread) --------------------------------#
 
     def _on_connect(self, conn: _Conn, flags, reason_code, properties) -> None:
         if reason_code.is_failure:
@@ -163,7 +201,11 @@ class PahoBrokerManager(BrokerManager):
             conn.last_error = None
             conn.next_retry_at = None
             conn.retry_delay = 1
-            conn.max_packet = int(max_packet) if max_packet else DEFAULT_MAX_PACKET
+            conn.max_packet = (
+                max_packet
+                if isinstance(max_packet, int) and not isinstance(max_packet, bool) and max_packet > 0
+                else MQTT_DEFAULT_MAX_PACKET
+            )
             topics = sorted(conn.desired)
         logger.info(
             "broker {} connected (generation {}, client_id {}, session_present {}, max packet {}, "
@@ -172,7 +214,7 @@ class PahoBrokerManager(BrokerManager):
             conn.max_packet, receive_max, server_keepalive,
         )
         if topics and conn.client is not None:
-            rc, mid = conn.client.subscribe([(t, SubscribeOptions(qos=SUBSCRIBE_QOS, noLocal=True)) for t in topics])
+            rc, mid = conn.client.subscribe([(t, SubscribeOptions(qos=MQTT_SUBSCRIBE_QOS, noLocal=True)) for t in topics])
             if mid is not None:
                 with conn.lock:
                     conn.ignored.add(mid)
@@ -197,15 +239,21 @@ class PahoBrokerManager(BrokerManager):
         if not self._stopping:
             self._schedule_retry(conn)
             failed = reason_code is not None and reason_code.is_failure
-            log = logger.error if failed else logger.warning
-            log("broker {} disconnected: from_server={} client_id={} reason={} code={} reason_string={}",
+            msg = "broker {} disconnected: from_server={} client_id={} reason={} code={} reason_string={}"
+            args = (
                 conn.cfg.name, getattr(flags, "is_disconnect_packet_from_server", None), conn.client_id,
-                sanitize(reason_code), getattr(reason_code, "value", None), _prop(properties, "ReasonString"))
+                sanitize(reason_code), getattr(reason_code, "value", None), _prop(properties, "ReasonString"),
+            )
+            if failed:
+                logger.error(msg, *args)
+            else:
+                logger.warning(msg, *args)
         for fut in pending:
             self._call_soon(_fail_future, fut, BrokerUnavailable(conn.cfg.name))
         self._call_soon(self._emit_status)
 
-    def _schedule_retry(self, conn: _Conn) -> None:
+    @staticmethod
+    def _schedule_retry(conn: _Conn) -> None:
         conn.next_retry_at = utc_now() + timedelta(seconds=conn.retry_delay)
         conn.retry_delay = min(conn.retry_delay * 2, 60)
 
@@ -250,7 +298,7 @@ class PahoBrokerManager(BrokerManager):
             return False
         while not self._stopping:
             with self._bytes_cond:
-                waiting = self._queued_bytes + len(item.payload) > QUEUE_MAX_BYTES and self._queued_bytes > 0
+                waiting = self._queued_bytes + len(item.payload) > MQTT_QUEUE_MAX_BYTES and self._queued_bytes > 0
                 if not waiting:
                     break
                 self._bytes_cond.wait(timeout=0.5)
@@ -313,7 +361,7 @@ class PahoBrokerManager(BrokerManager):
             else:
                 conn.pending[mid] = fut
         try:
-            return await asyncio.wait_for(fut, ACK_TIMEOUT)
+            return await asyncio.wait_for(fut, MQTT_ACK_TIMEOUT)
         except TimeoutError:
             with conn.lock:
                 conn.pending.pop(mid, None)
@@ -358,7 +406,7 @@ class PahoBrokerManager(BrokerManager):
         client = conn.client
         if client is None or not conn.connected:
             return
-        rc, mid = client.subscribe([(t, SubscribeOptions(qos=SUBSCRIBE_QOS, noLocal=True)) for t in topics])
+        rc, mid = client.subscribe([(t, SubscribeOptions(qos=MQTT_SUBSCRIBE_QOS, noLocal=True)) for t in topics])
         if rc != mqtt.MQTT_ERR_SUCCESS or mid is None:
             raise BrokerUnavailable(broker)
         codes = await self._await_mid(conn, mid)
@@ -399,6 +447,10 @@ class PahoBrokerManager(BrokerManager):
     def max_packet_size(self, broker: str) -> int:
         return self._conn(broker).max_packet
 
+    def presence_generation(self, broker: str) -> int:
+        conn = self._conns.get(broker)
+        return conn.presence_gen if conn is not None else 0
+
     async def incoming(self) -> AsyncIterator[IncomingMessage]:
         assert self._queue is not None, "start() first"
         while True:
@@ -426,41 +478,40 @@ def _prop(properties, name: str):
     return getattr(properties, name)
 
 
+def _call_socket_op(target: object, method: str, *args: object) -> None:
+    if target is None:
+        return
+    try:
+        fn = getattr(target, method)
+    except AttributeError:
+        return
+    if callable(fn):
+        try:
+            fn(*args)
+        except OSError:
+            pass
+
+
 def _release_client(client: mqtt.Client) -> None:
     """结束网络线程。paho 的 loop_stop 会一直等到在途 QoS 消息收到 PUBACK，配额卡住时退不出。"""
     client._thread_terminate = True
-    pair = getattr(client, "_sockpairW", None)
-    if pair is not None:
-        try:
-            pair.settimeout(0.2)
-
-        except OSError:
-            pass
+    pair: object = getattr(client, "_sockpairW", None)
+    _call_socket_op(pair, "settimeout", 0.2)
     try:
         client.disconnect()
     except Exception as e:  # noqa: BLE001 - shutdown best effort
         logger.warning("disconnect failed: {}", sanitize(e))
-    sock = getattr(client, "_sock", None)
-    if sock is not None:
-        try:
-            sock.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
-        try:
-            sock.close()
-
-        except OSError:
-            pass
-    if pair is not None:
-        try:
-            pair.send(b"\x00")
-        except OSError:
-            pass
-    thread = getattr(client, "_thread", None)
-    if thread is not None and thread is not threading.current_thread():
-        thread.join(STOP_JOIN_SECONDS)
-        if thread.is_alive():
-            logger.warning("mqtt network thread still running")
+    sock: object = getattr(client, "_sock", None)
+    _call_socket_op(sock, "shutdown", socket.SHUT_RDWR)
+    _call_socket_op(sock, "close")
+    _call_socket_op(pair, "send", b"\x00")
+    raw_thread: object = getattr(client, "_thread", None)
+    if isinstance(raw_thread, threading.Thread):
+        thread: threading.Thread = raw_thread
+        if thread is not threading.current_thread():
+            thread.join(MQTT_STOP_JOIN_SECONDS)
+            if thread.is_alive():
+                logger.warning("mqtt network thread still running")
 
 
 def _set_future(fut: asyncio.Future, value: object) -> None:
