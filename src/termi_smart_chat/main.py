@@ -1,21 +1,23 @@
 import argparse
 import sys
-from functools import partial
+from collections.abc import Iterable
 from pathlib import Path
 
 from loguru import logger
 from yaml import YAMLError
 
 from termi_smart_chat import __version__
+from termi_smart_chat.ai.base import AIProvider
 from termi_smart_chat.ai.bot_service import LocalBotService
 from termi_smart_chat.ai.openai_chat import create_provider
 from termi_smart_chat.ai.tokens import TokenCounter
-from termi_smart_chat.repository.ai_repository import SqliteAIRepository
 from termi_smart_chat.config.app_config import PROJECT_ROOT, AppPaths, get_app_paths, load_app_config
 from termi_smart_chat.config.bootstrap import config_needs_setup
+from termi_smart_chat.config.llm_config import AIConfig, BotConfig
 from termi_smart_chat.config.secrets import collect_config_secrets, resolve_config_secrets
 from termi_smart_chat.model.constant import BANNER
 from termi_smart_chat.model.user_meta import User
+from termi_smart_chat.repository.ai_repository import SqliteAIRepository
 from termi_smart_chat.repository.journal_tables import create_journal_engine
 from termi_smart_chat.repository.migrations import SchemaMigrationError
 from termi_smart_chat.repository.sqlite_repository import (
@@ -83,12 +85,30 @@ def build_services(ctx: AppContext, me: User, sink: EventSink) -> Services:
                               contacts, presence, sink, ctx.ids)
     for handler in (contacts, groups, files):
         chat.add_handler(handler)
-    provider_factory = partial(create_provider, search_config=config.web_search,
-                               contexts=ctx.ai_contexts, calls=ctx.ai_calls)
-    bots = LocalBotService(me, config, ctx.users, ctx.sessions, ctx.messages, chat, groups, sink, ctx.ids,
-                          provider_factory=provider_factory,
-                          contexts=ctx.ai_contexts,
-                          tokens=TokenCounter(ctx.paths.data_dir / "tiktoken_cache"))
+
+    def _provider_factory(bot: BotConfig, ai: AIConfig) -> AIProvider:
+        return create_provider(
+            bot,
+            ai,
+            search_config=config.web_search,
+            contexts=ctx.ai_contexts,
+            calls=ctx.ai_calls,
+        )
+
+    bots = LocalBotService(
+        me,
+        config,
+        ctx.users,
+        ctx.sessions,
+        ctx.messages,
+        chat,
+        groups,
+        sink,
+        ctx.ids,
+        provider_factory=_provider_factory,
+        contexts=ctx.ai_contexts,
+        tokens=TokenCounter(ctx.paths.data_dir / "tiktoken_cache"),
+    )
     return Services(ctx=ctx, me=me, identity=identity, sink=sink, broker=broker, journal=journal, crypto=crypto,
                     presence=presence, chat=chat, contacts=contacts, groups=groups, files=files, bots=bots,
                     resolved_config=config, missing_secrets=missing_secrets)
@@ -121,8 +141,61 @@ def _collect_secrets(ctx: AppContext) -> tuple[str, ...]:
     return collect_config_secrets(ctx.config)
 
 
+def _stream_is_tty(stream: object) -> bool:
+    if stream is None:
+        return False
+    try:
+        isatty = getattr(stream, "isatty")
+    except AttributeError:
+        return False
+    return bool(isatty()) if callable(isatty) else False
+
+
 def _is_interactive_tty() -> bool:
-    return bool(getattr(sys.stdin, "isatty", lambda: False)() and getattr(sys.stdout, "isatty", lambda: False)())
+    return _stream_is_tty(sys.stdin) and _stream_is_tty(sys.stdout)
+
+
+def _drain_log_queues(sink_ids: Iterable[int]) -> None:
+    for sink_id in sink_ids:
+        logger.remove(sink_id)
+    # loguru.logger.complete() 会同步等待 enqueue=True 写队列排空后再返回 AwaitableCompleter；
+    # 当前仅注册同步 sink，无需事件循环 await。
+    _ = logger.complete()
+
+
+def _run_setup_flow(root: Path, show_log: bool) -> int:
+    from termi_smart_chat.tui.app import TermiChatApp
+    from termi_smart_chat.tui.ui_logging import UiLogBuffer
+
+    ui_sink_holder: list[int] = []
+
+    def _after_setup(ready_ctx: AppContext) -> UiLogBuffer | None:
+        console_sink = setup_logging()
+        logger.info("{}", BANNER.format(version=__version__))
+        logger.remove(console_sink)
+        apply_console_font(ready_ctx.config.app.font_size)
+        if not show_log:
+            return None
+        buf = UiLogBuffer(secrets=_collect_secrets(ready_ctx))
+        ui_sink_holder.append(buf.install())
+        return buf
+
+    app = TermiChatApp(
+        None,
+        setup_root=root,
+        context_builder=build_context,
+        services_builder=build_services,
+        on_context_ready=_after_setup,
+    )
+    try:
+        app.run()
+
+    finally:
+        _drain_log_queues(ui_sink_holder)
+    if app.setup_exit_message:
+        setup_bootstrap_logging()
+        logger.info("{}", app.setup_exit_message)
+    return 0
 
 
 def run_app(root: Path, show_log: bool, *, force_setup: bool = False) -> int:
@@ -140,41 +213,7 @@ def run_app(root: Path, show_log: bool, *, force_setup: bool = False) -> int:
         return 2
 
     if force_setup or (needs_setup and _is_interactive_tty()):
-        from termi_smart_chat.tui.app import TermiChatApp
-        from termi_smart_chat.tui.ui_logging import UiLogBuffer
-
-        ui_sink_holder: list[int] = []
-
-        def _after_setup(ctx: AppContext):
-            console_sink = setup_logging()
-            logger.info("{}", BANNER.format(version=__version__))
-            logger.remove(console_sink)
-            apply_console_font(ctx.config.app.font_size)
-            if not show_log:
-                return None
-            buf = UiLogBuffer(secrets=_collect_secrets(ctx))
-            ui_sink_holder.append(buf.install())
-            return buf
-
-        app: TermiChatApp | None = None
-        try:
-            app = TermiChatApp(
-                None,
-                setup_root=root,
-                context_builder=build_context,
-                services_builder=build_services,
-                on_context_ready=_after_setup,
-            )
-            app.run()
-
-        finally:
-            for sink_id in ui_sink_holder:
-                logger.remove(sink_id)
-            logger.complete()
-        if app is not None and app.setup_exit_message:
-            setup_bootstrap_logging()
-            logger.info("{}", app.setup_exit_message)
-        return 0
+        return _run_setup_flow(root, show_log)
 
     try:
         ctx = build_context(root)
@@ -199,23 +238,24 @@ def run_app(root: Path, show_log: bool, *, force_setup: bool = False) -> int:
         logger.error("startup logging error: {}", e)
         return 2
 
+    from termi_smart_chat.tui.app import TermiChatApp
     from termi_smart_chat.tui.ui_logging import UiLogBuffer
+
     log_buffer = UiLogBuffer(secrets=_collect_secrets(ctx)) if show_log else None
     ui_sink = log_buffer.install() if log_buffer is not None else None
 
+    def _services_factory(me: User, sink: EventSink) -> Services:
+        return build_services(ctx, me, sink)
+
     try:
         apply_console_font(ctx.config.app.font_size)
-        from termi_smart_chat.tui.app import TermiChatApp
-
         logger.info("{}", BANNER.format(version=__version__))
         logger.remove(console_sink)
-        app = TermiChatApp(ctx, lambda me, sink: build_services(ctx, me, sink), log_buffer=log_buffer)
+        app = TermiChatApp(ctx, _services_factory, log_buffer=log_buffer)
         app.run()
 
     finally:
-        if ui_sink is not None:
-            logger.remove(ui_sink)
-        logger.complete()
+        _drain_log_queues((ui_sink,) if ui_sink is not None else ())
 
     return 0
 

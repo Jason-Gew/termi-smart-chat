@@ -31,7 +31,6 @@ from termi_smart_chat.ui.config_controller import (
     ConfigEditorController,
     build_bot_payload as _build_bot_payload,
     build_broker_payload as _build_broker_payload,
-    clean_path_input as _clean_path_input,
     clean_placeholder as _clean_placeholder,
     coerce_qos as _coerce_qos,
     default_port as _default_port,
