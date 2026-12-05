@@ -1024,6 +1024,9 @@ class MqttFileService(FileService, EnvelopeHandler):
                 async with sem:
                     if state.complete or state.transfer.status == TransferStatus.CANCELLED:
                         return
+                    _pace = float(state.pace)
+                    if _pace > 0.0:
+                        await asyncio.sleep(_pace)
                     await self._send_single_chunk(active_session, state, chunk_index)
 
             await asyncio.gather(*(_worker(idx) for idx in batch))

@@ -31,7 +31,6 @@ class BrokerConfig(BaseModel):
     qos: int = 1
     keepalive_seconds: int = Field(default=30, ge=5, le=3600)
     session_expiry_hours: int = Field(default=168, ge=0, le=24 * 365)
-    # 本连接同时愿意处理的未确认 QoS 1/2 报文数，也是点对点文件的在途分片上限。
     receive_maximum: int = Field(default=20, ge=1, le=65535)
 
     @model_validator(mode="after")

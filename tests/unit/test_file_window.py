@@ -259,7 +259,7 @@ async def test_resume_sends_only_missing_chunks(tmp_path):
     state = files._adopt_send(transfer.uuid)
     await files._send_available(state)
     indexes = [item.index for kind, item in messenger.sent if kind == EnvelopeType.FILE_CHUNK]
-    assert indexes == [1, 2]
+    assert sorted(indexes) == [1, 2]
 
 
 async def test_ack_timeout_fails_the_send(tmp_path, monkeypatch):
