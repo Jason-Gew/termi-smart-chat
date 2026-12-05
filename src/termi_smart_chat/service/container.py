@@ -95,6 +95,7 @@ class Services:
             logger.warning("presence shutdown failed: {}", sanitize(e))
         if self.bots is not None:
             await self.bots.close()
+        await self.files.close()
         for task in self.tasks:
             task.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)

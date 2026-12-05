@@ -24,7 +24,7 @@ from termi_smart_chat.model.events import UiEvent
 from termi_smart_chat.model.exception import AuthError, DomainError
 from termi_smart_chat.model.journal import PendingType
 from termi_smart_chat.model.message import Message, MessageType
-from termi_smart_chat.model.sessions import BotPermission, MemberRole, NotifyMode, Session, SessionStatus, SessionType
+from termi_smart_chat.model.sessions import BotPermission, NotifyMode, Session, SessionStatus, SessionType
 from termi_smart_chat.model.user_meta import InviteType, User, UserType
 from termi_smart_chat.service.container import Services
 from termi_smart_chat.tui.cjk_compositor import CjkSafeCompositor
@@ -57,7 +57,8 @@ class MainScreen(Screen[None]):
 
     if TYPE_CHECKING:
         @property
-        def app(self) -> "TermiChatApp": ...
+        def app(self) -> "TermiChatApp":
+            ...
 
     BINDINGS = [
         Binding(constant.KEY_NEW_CHAT, "new_chat", show=False, priority=True),
@@ -537,7 +538,7 @@ class MainScreen(Screen[None]):
         if effects.upsert_message is not None:
             self.chat_view.queue_message(effects.upsert_message)
         if effects.update_transfer is not None:
-            self.chat_view.update_transfer(effects.update_transfer)
+            self.chat_view.update_transfer(effects.update_transfer, speed_bps=effects.update_transfer_speed_bps)
         if effects.pending_count is not None:
             self.header.set_requests(effects.pending_count)
         if effects.alert_new_request:
@@ -889,6 +890,10 @@ class MainScreen(Screen[None]):
                     self.s.files.launch_file(int(ref))
                 except DomainError as e:
                     self._notify_error(e)
+            case "accept":
+                self.run_worker(self._guard(self.s.files.accept_transfer(int(ref))))
+            case "reject":
+                self.run_worker(self._guard(self.s.files.reject_transfer(int(ref))))
             case "cancel":
                 self.run_worker(self._guard(self.s.files.cancel_transfer(int(ref))))
             case "resend":

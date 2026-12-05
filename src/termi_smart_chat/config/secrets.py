@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 KEYSTORE_PREFIX = "keystore:"
 TAVILY_SECRET_SLOT = "web_search.tavily.api_key"
+TURN_SECRET_SLOT = "file_transfer.turn.password"
 _SAFE_SLUG_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 
 
@@ -107,15 +108,23 @@ def _collect_raw_slots(raw_config: Mapping[str, Any] | None) -> set[str]:
                 slot = parse_keystore_ref(tavily.get(key_name))
                 if slot:
                     slots.add(slot)
+    ft = raw_config.get("file_transfer")
+    if isinstance(ft, Mapping):
+        turn = ft.get("turn")
+        if isinstance(turn, Mapping):
+            slot = parse_keystore_ref(turn.get("password"))
+            if slot:
+                slots.add(slot)
     return slots
 
 
-def _existing_item_refs(raw_config: Mapping[str, Any] | None) -> tuple[dict[str, str], dict[str, str], str | None]:
+def _existing_item_refs(raw_config: Mapping[str, Any] | None) -> tuple[dict[str, str], dict[str, str], str | None, str | None]:
     broker_refs: dict[str, str] = {}
     bot_refs: dict[str, str] = {}
     tavily_ref: str | None = None
+    turn_ref: str | None = None
     if not isinstance(raw_config, Mapping):
-        return broker_refs, bot_refs, tavily_ref
+        return broker_refs, bot_refs, tavily_ref, turn_ref
     for broker in raw_config.get("brokers") or ():
         if isinstance(broker, Mapping):
             name = str(broker.get("name") or "").strip()
@@ -139,7 +148,14 @@ def _existing_item_refs(raw_config: Mapping[str, Any] | None) -> tuple[dict[str,
                 if is_keystore_ref(val):
                     tavily_ref = str(val).strip()
                     break
-    return broker_refs, bot_refs, tavily_ref
+    ft = raw_config.get("file_transfer")
+    if isinstance(ft, Mapping):
+        turn = ft.get("turn")
+        if isinstance(turn, Mapping):
+            val = turn.get("password")
+            if is_keystore_ref(val):
+                turn_ref = str(val).strip()
+    return broker_refs, bot_refs, tavily_ref, turn_ref
 
 
 class PendingSecretStash:
@@ -193,6 +209,11 @@ def count_plaintext_secrets(raw_config: Mapping[str, Any] | None) -> int:
             raw_key = tavily.get("api_key") if "api_key" in tavily else tavily.get("apikey")
             if _is_plaintext_secret(raw_key):
                 count += 1
+    ft = raw_config.get("file_transfer")
+    if isinstance(ft, Mapping):
+        turn = ft.get("turn")
+        if isinstance(turn, Mapping) and _is_plaintext_secret(turn.get("password")):
+            count += 1
     return count
 
 
@@ -204,7 +225,7 @@ def extract_secrets_for_keystore(
     """将配置字典中的明文凭据替换为 keystore:<slot> 引用，返回 (脱敏配置, 待入库密钥, 需清理的废弃槽位)。"""
     sanitized = deepcopy(dict(raw_config))
     old_slots = _collect_raw_slots(existing_raw)
-    existing_broker_refs, existing_bot_refs, existing_tavily_ref = _existing_item_refs(existing_raw)
+    existing_broker_refs, existing_bot_refs, existing_tavily_ref, existing_turn_ref = _existing_item_refs(existing_raw)
     used_slots: set[str] = set()
     to_store: dict[str, str] = {}
 
@@ -260,6 +281,21 @@ def extract_secrets_for_keystore(
                 to_store[slot] = str(raw_key).strip()
                 tavily[key_field] = make_keystore_ref(slot)
 
+    ft = sanitized.get("file_transfer")
+    if isinstance(ft, dict):
+        turn = ft.get("turn")
+        if isinstance(turn, dict):
+            raw_pwd = turn.get("password")
+            existing_slot = parse_keystore_ref(raw_pwd)
+            if existing_slot:
+                used_slots.add(existing_slot)
+            elif _is_plaintext_secret(raw_pwd):
+                reused = parse_keystore_ref(existing_turn_ref)
+                slot = reused if reused and reused not in used_slots else TURN_SECRET_SLOT
+                used_slots.add(slot)
+                to_store[slot] = str(raw_pwd)
+                turn["password"] = make_keystore_ref(slot)
+
     removed_slots = sorted(old_slots - used_slots)
     return sanitized, to_store, removed_slots
 
@@ -287,6 +323,11 @@ def collect_config_secrets(config: AppConfig) -> tuple[str, ...]:
             raw = broker.password.get_secret_value()
             if raw and not is_keystore_ref(raw):
                 values.append(raw)
+    turn_cfg = config.file_transfer.turn
+    if turn_cfg is not None and turn_cfg.password is not None:
+        raw = turn_cfg.password.get_secret_value()
+        if raw and not is_keystore_ref(raw):
+            values.append(raw)
     return tuple(dict.fromkeys(values))
 
 
@@ -339,12 +380,35 @@ def resolve_config_secrets(config: AppConfig, keystore: KeyStore) -> tuple[AppCo
     else:
         resolved_ws = config.web_search.model_copy()
 
+    turn_cfg = config.file_transfer.turn
+    if turn_cfg is not None and turn_cfg.password is not None:
+        turn_slot = parse_keystore_ref(turn_cfg.password.get_secret_value())
+        if turn_slot is not None:
+            has_any_ref = True
+            secret = keystore.get_secret(turn_slot)
+            if secret is None:
+                missing.append(make_keystore_ref(turn_slot))
+                resolved_ft = config.file_transfer.model_copy()
+            else:
+                resolved_ft = config.file_transfer.model_copy(
+                    update={"turn": turn_cfg.model_copy(update={"password": SecretStr(secret)})}
+                )
+        else:
+            resolved_ft = config.file_transfer.model_copy()
+    else:
+        resolved_ft = config.file_transfer.model_copy()
+
     if not has_any_ref:
         return config, []
 
     resolved_ai = config.ai.model_copy(update={"bots": resolved_bots})
     resolved_config = config.model_copy(
-        update={"brokers": resolved_brokers, "ai": resolved_ai, "web_search": resolved_ws}
+        update={
+            "brokers": resolved_brokers,
+            "ai": resolved_ai,
+            "web_search": resolved_ws,
+            "file_transfer": resolved_ft,
+        }
     )
     return resolved_config, list(dict.fromkeys(missing))
 

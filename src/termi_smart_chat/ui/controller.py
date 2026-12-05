@@ -490,6 +490,7 @@ class WorkspaceController:
                 effects.refresh_current = True
             case TransferChanged():
                 effects.update_transfer = event.transfer
+                effects.update_transfer_speed_bps = event.speed_bps
             case PendingRequestsChanged():
                 count = len(event.requests)
                 if count > self.pending_count:

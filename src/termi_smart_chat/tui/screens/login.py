@@ -86,6 +86,9 @@ class LoginScreen(Screen[User]):
     def _submit(self) -> None:
         self._do_submit()
 
+    def _complete(self, user: User) -> None:
+        self.dismiss(user)
+
     @work(exclusive=True)
     async def _do_submit(self) -> None:
         password = self.query_one("#login-password", Input).value
@@ -108,4 +111,4 @@ class LoginScreen(Screen[User]):
             self._error(e.message)
             button.disabled = False
             return
-        self.dismiss(user)
+        self._complete(user)

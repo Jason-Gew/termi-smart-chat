@@ -2,7 +2,21 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import override
 
-from sqlalchemy import Engine, Table, create_engine, delete, event, func, insert, select, update
+from sqlalchemy import (
+    Connection,
+    Engine,
+    MetaData,
+    Table,
+    create_engine,
+    delete,
+    event,
+    func,
+    insert,
+    inspect,
+    literal,
+    select,
+    update,
+)
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
@@ -19,8 +33,54 @@ from termi_smart_chat.repository.base import (
 from termi_smart_chat.repository.migrations import initialize_schema
 from termi_smart_chat.util.time import utc_now
 
-CHAT_SCHEMA_VERSION = 5
+CHAT_SCHEMA_VERSION = 6
 _CHAT_CORE_TABLES = ("app_user", "session", "session_member", "session_message", "file_transfer")
+
+
+def _migrate_v6_file_transfer(conn: Connection) -> None:
+    """Rebuild file_transfer from tables.file_transfer to widen size_bytes CHECK to 1024 MiB and add transport."""
+    inspector = inspect(conn)
+    existing_tables = set(inspector.get_table_names())
+    if not set(_CHAT_CORE_TABLES).issubset(existing_tables):
+        return
+    existing_cols = {col["name"] for col in inspector.get_columns("file_transfer")}
+    required_base = {
+        "id", "uuid", "message_id", "direction", "file_name", "mime_type",
+        "size_bytes", "sha256", "chunk_size", "chunk_count", "done_chunks",
+        "local_path", "status", "created_at", "updated_at",
+    }
+    if not required_base.issubset(existing_cols):
+        return
+
+    backup_name = "file_transfer_legacy"
+    conn.exec_driver_sql(f"DROP TABLE IF EXISTS {backup_name}")
+    conn.exec_driver_sql(f"ALTER TABLE file_transfer RENAME TO {backup_name}")
+    t.file_transfer.create(conn)
+
+    legacy_table = Table(backup_name, MetaData(), autoload_with=conn)
+    fallback_values: dict[str, bytes | str] = {
+        "received_bits": b"",
+        "transport": "mqtt",
+    }
+    copy_columns = [
+        col.name for col in t.file_transfer.columns if col.name in legacy_table.c or col.name in fallback_values
+    ]
+    select_exprs = [
+        legacy_table.c[name] if name in legacy_table.c else literal(fallback_values[name])
+        for name in copy_columns
+    ]
+    conn.execute(
+        insert(t.file_transfer).from_select(
+            copy_columns,
+            select(*select_exprs).select_from(legacy_table),
+        )
+    )
+    legacy_table.drop(conn)
+
+
+_CHAT_MIGRATIONS = {
+    6: _migrate_v6_file_transfer,
+}
 
 
 def create_sqlite_engine(db_file: Path | None) -> Engine:
@@ -44,6 +104,7 @@ def create_sqlite_engine(db_file: Path | None) -> Engine:
         t.metadata,
         version=CHAT_SCHEMA_VERSION,
         required_tables=_CHAT_CORE_TABLES,
+        migrations=_CHAT_MIGRATIONS,
     )
     return engine
 
@@ -347,10 +408,11 @@ class SqliteFileTransferRepository(FileTransferRepository):
 
     @override
     def fail_unfinished(self) -> int:
-        """群文件不再续传。点对点的 sending / receiving / stalled 保留。"""
+        """群文件不再续传，待确认的临时 P2P 邀请重启后失效；点对点 sending / receiving / stalled 保留。"""
         now = utc_now()
         transfer, message, session = t.file_transfer, t.session_message, t.session
-        open_status = [TransferStatus.SENDING, TransferStatus.RECEIVING, TransferStatus.STALLED]
+        open_status = [TransferStatus.SENDING, TransferStatus.RECEIVING, TransferStatus.STALLED,
+                       TransferStatus.PENDING_ACCEPT]
         group_messages = (
             select(transfer.c.message_id)
             .join(message, message.c.id == transfer.c.message_id)
@@ -358,20 +420,27 @@ class SqliteFileTransferRepository(FileTransferRepository):
             .where(session.c.type == SessionType.GROUP, transfer.c.status.in_(open_status))
         )
         with self._engine.begin() as conn:
-            message_ids = [row[0] for row in conn.execute(group_messages)]
-            if not message_ids:
-                return 0
-            count = conn.execute(
+            total = 0
+            pending_count = conn.execute(
                 update(transfer)
-                .where(transfer.c.message_id.in_(message_ids), transfer.c.status.in_(open_status))
+                .where(transfer.c.status == TransferStatus.PENDING_ACCEPT)
                 .values(status=TransferStatus.FAILED, updated_at=now)
             ).rowcount
-            conn.execute(
-                update(message)
-                .where(message.c.id.in_(message_ids), message.c.status == MessageStatus.SENDING)
-                .values(status=MessageStatus.FAILED, updated_at=now)
-            )
-            return count
+            total += pending_count
+            message_ids = [row[0] for row in conn.execute(group_messages)]
+            if message_ids:
+                count = conn.execute(
+                    update(transfer)
+                    .where(transfer.c.message_id.in_(message_ids), transfer.c.status.in_(open_status))
+                    .values(status=TransferStatus.FAILED, updated_at=now)
+                ).rowcount
+                conn.execute(
+                    update(message)
+                    .where(message.c.id.in_(message_ids), message.c.status == MessageStatus.SENDING)
+                    .values(status=MessageStatus.FAILED, updated_at=now)
+                )
+                total += count
+            return total
 
 
 def _transfer(row: RowMapping) -> FileTransfer:

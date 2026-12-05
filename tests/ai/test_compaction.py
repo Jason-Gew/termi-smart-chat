@@ -549,10 +549,10 @@ def test_schema_v4_to_v5_migration_and_cascade_delete(tmp_path):
 
     engine = create_sqlite_engine(db_file)
     try:
-        # Backup was created and user_version upgraded to 5.
+        # Backup was created and user_version upgraded to latest schema version.
         assert list((tmp_path / "backups").glob("chat-*.db"))
         with closing(sqlite3.connect(db_file)) as conn:
-            assert conn.execute("PRAGMA user_version").fetchone() == (5,)
+            assert conn.execute("PRAGMA user_version").fetchone() == (6,)
         repo = SqliteAIRepository(engine, type("Ids", (), {"next_id": lambda self: 999})())
         repo.save_summary(
             session_id=10, bot_name="Bot", fingerprint="fp", strategy="summary",

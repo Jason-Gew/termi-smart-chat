@@ -15,6 +15,7 @@ This document summarizes the cryptographic design, local key protection, and thr
 | **PSK Verification** | Encrypted `Ping` / `Pong` + 8-char Check Code | Confirms both sides configured the identical 32-byte PSK (`SHA-256("tsc/psk-check/v1" \|\| psk)`), without revealing the key. |
 | **Local Keystore** | `Argon2id` + `AES-256-GCM` (`key/<uuid>/keystore.enc`) | Encrypts local private keys, group keys, PSKs, and (when `app.enable_keystore: true`) configured AI API keys, Tavily keys, and MQTT Broker passwords at rest. Your login password never leaves the device and is never stored. |
 | **Transport** | MQTT 5.0 over TLS (TCP or WebSockets, optional custom CA) | Zero-trust message relay with persistent sessions and local WAL (`data/journal.db`) for offline recovery. |
+| **P2P File Data Plane** | `aioice` (ICE/STUN/optional TURN) + `aioquic` (QUIC TLS 1.3) | Direct encrypted binary streaming (`1–1024 MiB`) signaled over E2EE MQTT; pins ephemeral ECDSA P-256 certificate SHA-256 fingerprints and enforces mutual channel-bound HMAC (`HKDF-SHA256` from direct session key + nonces) with TLS 1.3 forward secrecy. |
 
 ## Security Boundaries & Known Limitations
 
@@ -26,6 +27,7 @@ Please review these trade-offs when deciding how to deploy and use **termi-smart
 4. **Plaintext Local Databases**: Message history and receive WAL (`data/chat.db`, `data/journal.db`) as well as received files (`file/`) are stored unencrypted on disk. At-rest security for local history relies on OS account permissions and full-disk encryption (e.g., BitLocker, FileVault, LUKS).
 5. **AI & Web Search Scope**: Messages sent to configured LLM APIs and search queries dispatched to Tavily necessarily leave the E2EE boundary and are subject to the respective provider's privacy policy. Protocol-level reasoning traces are saved locally and are never broadcast to group chats.
 6. **Public Test Brokers**: Public MQTT brokers such as `broker.emqx.io:8883` have no access control and are intended solely for development and integration testing. Never transmit real or sensitive data over a public broker.
+7. **P2P IP Address Visibility**: Establishing a direct P2P file transfer (`aioice` + `aioquic`) reveals local/reflexive IP addresses to the **trusted PSK-verified peer** (and STUN discovery queries public STUN servers without transmitting file data). Users who prefer not to expose IP addresses or contact public STUN servers can set `file_transfer.stun: []` (LAN-only) or `file_transfer.enabled: false` in `config/config.yaml`.
 
 ---
 
@@ -44,6 +46,7 @@ Please review these trade-offs when deciding how to deploy and use **termi-smart
 | **PSK 握手核验** | 加密 `Ping` / `Pong` + 8 位校验码 | 通过 `SHA-256("tsc/psk-check/v1" \|\| psk)` 生成短校验码供双方带外口头核对，确认密钥一致且不泄露密钥本身。 |
 | **本机密钥库** | `Argon2id` + `AES-256-GCM`（`key/<uuid>/keystore.enc`） | 加密保存本机私钥、群密钥、PSK，以及启用 `app.enable_keystore: true` 时的 AI API Key、Tavily Key 与 MQTT Broker 密码；登录密码仅用于内存解锁，永不落盘、不入库、不上传。 |
 | **传输中继** | MQTT 5.0 over TLS（TCP / WebSockets，支持自定义 CA） | 零信任密文中继，结合 MQTT 5.0 持久会话与本地 WAL（`data/journal.db`）保障离线恢复。 |
+| **P2P 文件数据面** | `aioice`（ICE / STUN / 可选 TURN）+ `aioquic`（QUIC TLS 1.3） | 经 E2EE MQTT 信令协商的点对点加密二进制流（`1–1024 MiB`）；信令内绑定临时 ECDSA P-256 证书指纹并执行基于会话密钥+双随机数的双向 HMAC 认证，提供 TLS 1.3 前向保密。 |
 
 ## 安全边界与已知限制
 
@@ -55,3 +58,4 @@ Please review these trade-offs when deciding how to deploy and use **termi-smart
 4. **本地明文存储**：业务数据库（`data/chat.db`）、接收 WAL（`data/journal.db`）以及已接收文件（`file/`）在本地为明文存储，本机历史记录的安全性依赖操作系统账户隔离与全盘加密（如 BitLocker / FileVault / LUKS）。
 5. **AI 与联网搜索范围**：发往自配大模型服务商的对话内容以及发往 Tavily 的搜索查询会离开端到端加密范围。模型的协议级思考内容仅保存在本机数据库，不会展示为正文，也不会发布至群聊。
 6. **公共测试 Broker 风险**：公共测试 Broker（如 `broker.emqx.io:8883`）无访问控制，仅限开发与联调使用，切勿传输真实或敏感数据。
+7. **P2P 直连 IP 可见性**：点对点直连文件传输（`aioice` + `aioquic`）会向**已完成 PSK 握手的受信任好友**暴露本机局域网/公网反射 IP（默认公共 STUN 仅用于探测公网地址，不中继文件字节；默认无任何 TURN 中继）。如不希望访问外部 STUN 或暴露 IP，可在 `config/config.yaml` 中设置 `file_transfer.stun: []`（仅局域网）或 `file_transfer.enabled: false`。

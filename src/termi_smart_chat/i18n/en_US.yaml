@@ -86,6 +86,9 @@ chat:
   empty: Select a contact, group or bot to start chatting.
   open: Open
   resend: Resend
+  accept_transfer: Accept
+  reject_transfer: Reject
+  awaiting_accept: Awaiting confirmation...
   cancel_transfer: Cancel
   cancelled: Cancelled
   failed: Failed
@@ -373,6 +376,11 @@ error:
   file_ack_timeout: The other side did not acknowledge the file, so sending stopped.
   file_cancelled: File transfer cancelled.
   cannot_cancel_transfer: This file transfer cannot be cancelled.
+  cannot_accept_transfer: This file transfer cannot be accepted.
+  p2p_failed_suggest_turn: P2P direct connection failed (files >10 MiB do not fall back to MQTT). Try on the same LAN or configure a TURN server in config.yaml.
+  p2p_peer_rejected: The peer rejected the file transfer.
+  p2p_peer_file_too_large: The file exceeds the peer's maximum file size limit.
+  file_transfer_failed: File transfer failed or integrity check failed.
   clipboard_no_image: No image or local file found in the clipboard.
   link_unsupported: Only http and https external links can be opened.
   message_not_found: Message not found.
@@ -520,7 +528,7 @@ setup:
   notify_mode_bell: "Terminal bell (BEL)"
   notify_mode_osc: "Terminal notification (OSC)"
   notify_mode_both: "Bell + Notification"
-  max_file_mb: "Max file size (1–100 MiB)"
+  max_file_mb: "Max file size (1–1024 MiB)"
   add_broker: "Add Broker"
   edit_broker: "Edit Broker"
   toggle_broker: "Enable / Disable"

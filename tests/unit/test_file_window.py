@@ -171,7 +171,6 @@ async def test_group_offer_does_not_create_a_part_file(tmp_path):
 
 async def test_direct_window_stays_within_credit(tmp_path, monkeypatch):
     monkeypatch.setattr("termi_smart_chat.service.file_operation.chunk_size_for", lambda _max: 30)
-    monkeypatch.setattr("termi_smart_chat.service.file_operation.CHUNK_PACE", 0)
     files, session, _peer, messenger = _world(tmp_path, receive_maximum=1)
     path = tmp_path / "note.bin"
     payload = b"a" * 90
@@ -239,8 +238,7 @@ async def test_late_chunk_after_stall_is_stored(tmp_path):
     assert Path(done.local_path).read_bytes() == data
 
 
-async def test_resume_sends_only_missing_chunks(tmp_path, monkeypatch):
-    monkeypatch.setattr("termi_smart_chat.service.file_operation.CHUNK_PACE", 0)
+async def test_resume_sends_only_missing_chunks(tmp_path):
     files, session, peer, messenger = _world(tmp_path, receive_maximum=20)
     path = tmp_path / "blob.bin"
     path.write_bytes(b"a" * 90)
@@ -266,7 +264,6 @@ async def test_resume_sends_only_missing_chunks(tmp_path, monkeypatch):
 
 async def test_ack_timeout_fails_the_send(tmp_path, monkeypatch):
     monkeypatch.setattr("termi_smart_chat.service.file_operation.FIRST_ACK_TIMEOUT", 0.05)
-    monkeypatch.setattr("termi_smart_chat.service.file_operation.CHUNK_PACE", 0)
     files, session, _peer, messenger = _world(tmp_path)
 
     async def silent(*_args, **_kwargs):

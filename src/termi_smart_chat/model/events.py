@@ -49,6 +49,7 @@ class PresenceChanged(UiEvent):
 
 class TransferChanged(UiEvent):
     transfer: FileTransfer
+    speed_bps: float | None = None
 
 
 class PendingRequestsChanged(UiEvent):

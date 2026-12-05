@@ -18,7 +18,7 @@ from textual.widgets._markdown import MarkdownFence
 
 from termi_smart_chat.i18n import t
 from termi_smart_chat.model import constant
-from termi_smart_chat.model.file_transfer import FileTransfer, TransferStatus
+from termi_smart_chat.model.file_transfer import FileTransfer, TransferDirection, TransferStatus, TransferTransport
 from termi_smart_chat.model.message import Message, MessageStatus, MessageType
 from termi_smart_chat.tui.format import clean_text, clip_text, format_date, format_size, format_time, system_text
 from termi_smart_chat.tui.widgets.file_name import FileName
@@ -290,6 +290,25 @@ class Composer(TextArea):
         self.post_message(self.MentionStateChanged())
 
 
+def _transport_badge(transport: TransferTransport) -> str:
+    return {
+        TransferTransport.P2P_QUIC: "[P2P]",
+        TransferTransport.P2P_TURN: "[TURN]",
+        TransferTransport.MQTT_INLINE: "[MQTT]",
+        TransferTransport.MQTT: "[MQTT]",
+    }.get(transport, "")
+
+
+def _format_speed(speed_bps: float | None) -> str:
+    if speed_bps is None or speed_bps <= 0:
+        return ""
+    if speed_bps >= 1024 * 1024:
+        return f"{speed_bps / (1024 * 1024):.1f} MB/s"
+    if speed_bps >= 1024:
+        return f"{speed_bps / 1024:.0f} KB/s"
+    return f"{speed_bps:.0f} B/s"
+
+
 class FileCard(Vertical):
 
     def __init__(self, message: Message, transfer: FileTransfer | None) -> None:
@@ -303,6 +322,8 @@ class FileCard(Vertical):
             yield Label(icon, classes="file-icon")
             yield FileName(self._message.content, classes="file-name")
             yield Label("", classes="file-size")
+            yield Button(t("chat.accept_transfer"), id=f"accept-{self._message.id}", classes="file-accept")
+            yield Button(t("chat.reject_transfer"), id=f"reject-{self._message.id}", classes="file-reject -danger")
             yield Button(t("chat.cancel_transfer"), id=f"cancel-{self._message.id}", classes="file-cancel -danger")
             yield Button(t("chat.open"), id=f"open-{self._message.id}", classes="file-open")
         yield ProgressBar(show_eta=False, show_percentage=True, classes="file-progress")
@@ -311,34 +332,58 @@ class FileCard(Vertical):
     def on_mount(self) -> None:
         self.update_transfer(self._transfer)
 
-    def update_transfer(self, transfer: FileTransfer | None) -> None:
+    def update_transfer(self, transfer: FileTransfer | None, *, speed_bps: float | None = None) -> None:
         self._transfer = transfer
         size = self.query_one(".file-size", Label)
         bar = self.query_one(ProgressBar)
+        accept_btn = self.query_one(".file-accept", Button)
+        reject_btn = self.query_one(".file-reject", Button)
         cancel_btn = self.query_one(".file-cancel", Button)
         button = self.query_one(".file-open", Button)
         if transfer is None:
             size.update("")
             bar.add_class("-hidden")
+            accept_btn.add_class("-hidden")
+            reject_btn.add_class("-hidden")
             cancel_btn.add_class("-hidden")
             button.add_class("-hidden")
             return
-        size.update(format_size(transfer.size_bytes))
+        badge = _transport_badge(transfer.transport)
+        size_text = format_size(transfer.size_bytes)
+        speed_text = _format_speed(speed_bps)
+        meta_parts = [size_text]
+        if badge:
+            meta_parts.append(badge)
+        if speed_text and transfer.status in (TransferStatus.SENDING, TransferStatus.RECEIVING):
+            meta_parts.append(speed_text)
+        size.update(" ".join(meta_parts))
+
+        pending_accept = (
+            transfer.status == TransferStatus.PENDING_ACCEPT
+            and transfer.direction == TransferDirection.RECEIVE
+        )
         active = transfer.status in (TransferStatus.SENDING, TransferStatus.RECEIVING, TransferStatus.STALLED)
         bar.set_class(not active, "-hidden")
+        accept_btn.set_class(not pending_accept, "-hidden")
+        reject_btn.set_class(not pending_accept, "-hidden")
         cancel_btn.set_class(not active, "-hidden")
         bar.update(total=max(transfer.chunk_count, 1), progress=transfer.done_chunks)
         button.set_class(transfer.status != TransferStatus.DONE, "-hidden")
         failed_or_cancelled = transfer.status in (TransferStatus.FAILED, TransferStatus.CANCELLED)
         self.set_class(failed_or_cancelled, "-failed")
         state = self.query_one(".file-state", Label)
-        if transfer.status == TransferStatus.CANCELLED:
+        if pending_accept:
+            state.update(t("chat.awaiting_accept"))
+            state.remove_class("-hidden")
+        elif transfer.status == TransferStatus.CANCELLED:
             state.update(t("chat.cancelled"))
+            state.remove_class("-hidden")
         elif transfer.status == TransferStatus.FAILED:
             state.update(t("chat.failed"))
+            state.remove_class("-hidden")
         else:
             state.update("")
-        state.set_class(not failed_or_cancelled, "-hidden")
+            state.add_class("-hidden")
 
 
 class MessageBubble(Vertical):
@@ -498,9 +543,9 @@ class MessageView(HorizontalGroup):
             await self.query_one(".message-body", Markdown).update(clean_text(message.content))
         self._sync_resend()
 
-    def update_transfer(self, transfer: FileTransfer) -> None:
+    def update_transfer(self, transfer: FileTransfer, *, speed_bps: float | None = None) -> None:
         for card in self.query(FileCard):
-            card.update_transfer(transfer)
+            card.update_transfer(transfer, speed_bps=speed_bps)
 
 
 class ChatView(Vertical):
@@ -891,10 +936,10 @@ class ChatView(Vertical):
         else:
             self.query_one("#jump-latest").remove_class("-hidden")
 
-    def update_transfer(self, transfer: FileTransfer) -> None:
+    def update_transfer(self, transfer: FileTransfer, *, speed_bps: float | None = None) -> None:
         view = self._find(transfer.message_id)
         if view is not None:
-            view.update_transfer(transfer)
+            view.update_transfer(transfer, speed_bps=speed_bps)
 
     async def clear(self) -> None:
         await self.query_one("#message-list", VerticalScroll).remove_children()

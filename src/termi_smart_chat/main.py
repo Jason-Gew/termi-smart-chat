@@ -76,7 +76,7 @@ def build_services(ctx: AppContext, me: User, sink: EventSink) -> Services:
     chat = MqttChatService(me, config, ctx.users, ctx.sessions, ctx.messages, crypto, ctx.keystore, broker,
                            journal, messenger, presence, sink, ctx.ids)
     files = MqttFileService(me, config, ctx.paths.file_dir, ctx.users, ctx.sessions, ctx.messages, ctx.transfers,
-                            broker, messenger, chat, sink, ctx.ids)
+                            broker, messenger, chat, sink, ctx.ids, crypto=crypto, keystore=ctx.keystore)
     contacts = MqttContactService(me, config, ctx.users, ctx.sessions, ctx.keystore, crypto, broker, messenger,
                                   chat, presence, files, sink, ctx.ids)
     groups = MqttGroupService(me, config, ctx.users, ctx.sessions, ctx.keystore, crypto, messenger, broker, chat,
@@ -112,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("{}", e)
         return 1
     try:
-        return _run_app(root, args.log, force_setup=args.setup)
+        return run_app(root, args.log, force_setup=args.setup)
     finally:
         lock.release()
 
@@ -125,7 +125,7 @@ def _is_interactive_tty() -> bool:
     return bool(getattr(sys.stdin, "isatty", lambda: False)() and getattr(sys.stdout, "isatty", lambda: False)())
 
 
-def _run_app(root: Path, show_log: bool, *, force_setup: bool = False) -> int:
+def run_app(root: Path, show_log: bool, *, force_setup: bool = False) -> int:
     paths = AppPaths(root)
     try:
         paths.ensure_directories()

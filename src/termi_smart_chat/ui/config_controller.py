@@ -202,6 +202,8 @@ class ConfigEditorController:
             max_file = int(raw_max_file_mb.strip())
         except ValueError:
             raise ValueError("max_file_mb must be an integer") from None
+        if not 1 <= max_file <= 1024:
+            raise ValueError("max_file_mb must be between 1 and 1024")
         notify_mode = constant.NOTIFICATION_MODES.get(raw_notify_mode, constant.NOTIFY_MODE_BELL)
         payload = deepcopy(self.raw_data)
         payload.setdefault("app", {})
