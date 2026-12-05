@@ -381,6 +381,8 @@ error:
   p2p_peer_rejected: The peer rejected the file transfer.
   p2p_peer_file_too_large: The file exceeds the peer's maximum file size limit.
   file_transfer_failed: File transfer failed or integrity check failed.
+  envelope_version_newer: "Received a protocol v{version} message (this client supports v{supported}). Consider upgrading the client, as incompatible messages may be missed."
+  envelope_version_unsupported: "Rejected message with unsupported protocol version v{version}."
   clipboard_no_image: No image or local file found in the clipboard.
   link_unsupported: Only http and https external links can be opened.
   message_not_found: Message not found.

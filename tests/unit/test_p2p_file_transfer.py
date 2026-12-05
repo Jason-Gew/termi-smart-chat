@@ -707,3 +707,13 @@ async def test_receiver_rejects_file_exceeding_local_max_file_mb(tmp_path: Path)
     finally:
         await alice.close()
         await bob.close()
+
+
+def test_speed_meter_reports_speed_on_fast_final_sample():
+    from termi_smart_chat.service.file_transfer.ice_quic import _SpeedMeter
+
+    meter = _SpeedMeter(initial_bytes=0)
+    # Within < 50ms, intermediate sample returns None, while final sample computes overall throughput.
+    assert meter.sample(128 * 1024) is None
+    final_speed = meter.sample(512 * 1024, final=True)
+    assert final_speed is not None and final_speed > 0

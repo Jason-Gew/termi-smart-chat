@@ -8,6 +8,7 @@ from termi_smart_chat.model.sessions import GroupState
 from termi_smart_chat.model.user_meta import Invite, SenderKeys
 
 ENVELOPE_VERSION = 1
+SUPPORTED_ENVELOPE_VERSIONS = frozenset({ENVELOPE_VERSION})
 MAX_ENVELOPE_BYTES = 2 * 1024 * 1024
 MAX_FILE_BYTES = 1024 * 1024 * 1024
 # 部分Broker 的 CONNACK 允许 1MB，但约 466KB 的 QoS 1 报文会把 TCP 连接掐断，

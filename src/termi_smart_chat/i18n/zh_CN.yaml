@@ -377,6 +377,8 @@ error:
   p2p_peer_rejected: 对方拒绝了该文件传输。
   p2p_peer_file_too_large: 文件超过了对方设置的大小上限，已被拒绝。
   file_transfer_failed: 文件传输失败或完整性校验未通过。
+  envelope_version_newer: "收到协议版本 v{version} 的消息（当前仅支持 v{supported}），建议升级客户端，可能存在不匹配版本的消息。"
+  envelope_version_unsupported: "收到不支持的协议版本 v{version} 消息，已拒绝。"
   clipboard_no_image: 剪贴板中没有可用的图片或本地文件。
   link_unsupported: 仅支持打开 http 或 https 外部链接。
   message_not_found: 消息不存在。

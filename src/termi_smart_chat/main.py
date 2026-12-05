@@ -67,12 +67,12 @@ def build_services(ctx: AppContext, me: User, sink: EventSink) -> Services:
             logger.warning("keystore secrets missing for refs: {}", ", ".join(missing_secrets))
     identity = ctx.auth.identity()
     crypto = AesGcmCryptoService(identity)
-    broker = PahoBrokerManager(config, sink)
+    broker = PahoBrokerManager(config, sink, crypto=crypto)
     max_expiry = max((b.session_expiry_hours for b in config.enabled_brokers()), default=168)
     journal = SqliteReceiveJournal(ctx.paths.journal_file, ctx.paths.tmp_dir, me.uuid,
                                    journal_retention(max_expiry))
     messenger = MqttMessenger(me, identity, config, broker, crypto, ctx.keystore)
-    presence = MqttPresenceService(me, config, broker, ctx.users, ctx.sessions, sink)
+    presence = MqttPresenceService(me, config, broker, ctx.users, ctx.sessions, sink, crypto=crypto)
     chat = MqttChatService(me, config, ctx.users, ctx.sessions, ctx.messages, crypto, ctx.keystore, broker,
                            journal, messenger, presence, sink, ctx.ids)
     files = MqttFileService(me, config, ctx.paths.file_dir, ctx.users, ctx.sessions, ctx.messages, ctx.transfers,

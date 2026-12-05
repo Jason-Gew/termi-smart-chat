@@ -422,14 +422,21 @@ class _SpeedMeter:
     """Exponential moving average throughput estimator in bytes/second."""
 
     def __init__(self, initial_bytes: int = 0) -> None:
-        self._last_time = time.monotonic()
+        now = time.monotonic()
+        self._start_time = now
+        self._start_bytes = initial_bytes
+        self._last_time = now
         self._last_bytes = initial_bytes
         self._ema: float | None = None
 
-    def sample(self, total_bytes: int) -> float | None:
+    def sample(self, total_bytes: int, *, final: bool = False) -> float | None:
         now = time.monotonic()
         dt = now - self._last_time
         if dt < 0.05:
+            if final and self._ema is None:
+                total_delta = max(0, total_bytes - self._start_bytes)
+                if total_delta > 0:
+                    self._ema = total_delta / max(now - self._start_time, 1e-4)
             return self._ema
         delta = max(0, total_bytes - self._last_bytes)
         instant = delta / dt
@@ -564,7 +571,7 @@ async def send_file_p2p(
                                 now - last_progress_at >= _PROGRESS_INTERVAL_SECONDS or acked == file_size
                             ):
                                 last_progress_at = now
-                                on_progress(acked, meter.sample(acked))
+                                on_progress(acked, meter.sample(acked, final=(acked == file_size)))
                     elif msg_type == _MSG_COMPLETE_ACK:
                         body = await bridge.read_exact(33, timeout=30.0)
                         ok = body[0] == 1
@@ -572,7 +579,7 @@ async def send_file_p2p(
                         acked = file_size
                         ack_updated.set()
                         if on_progress is not None:
-                            on_progress(file_size, meter.sample(file_size))
+                            on_progress(file_size, meter.sample(file_size, final=True))
                         if not complete_future.done():
                             complete_future.set_result((ok, sha_hex))
                         return
@@ -750,7 +757,7 @@ async def receive_file_p2p(
                     now - last_progress_time >= _PROGRESS_INTERVAL_SECONDS or received == expected_size
                 ):
                     last_progress_time = now
-                    on_progress(received, meter.sample(received))
+                    on_progress(received, meter.sample(received, final=(received == expected_size)))
 
             await asyncio.to_thread(fh.flush)
         finally:

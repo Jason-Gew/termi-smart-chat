@@ -243,6 +243,10 @@ class BrokerManager(ABC):
         """每次某个 Broker 连接成功后，在事件循环中调用 listener(broker_name)。"""
         ...
 
+    def presence_generation(self, broker: str) -> int:
+        """返回指定 Broker 当前连接使用的跨重启单调 Presence 代次。"""
+        return 0
+
 
 class Messenger(ABC):
     """构造、加密并发布业务信封。"""

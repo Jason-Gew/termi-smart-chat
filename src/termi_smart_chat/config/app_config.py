@@ -154,11 +154,13 @@ def load_app_config(root: Path = PROJECT_ROOT) -> AppConfig:
     config = AppConfig.model_validate(raw_config)
     config.app.log_dir = str(paths.resolve(config.app.log_dir))
     for broker in config.brokers:
-        if broker.ca_certs:
-            ca = paths.resolve(broker.ca_certs)
-            if broker.enabled and not ca.is_file():
-                raise ValueError(f"broker {broker.name}: ca_certs not found: {ca}")
-            broker.ca_certs = str(ca)
+        for attr in ("ca_certs", "client_cert", "client_key"):
+            raw_path = getattr(broker, attr)
+            if raw_path:
+                resolved = paths.resolve(raw_path)
+                if broker.enabled and not resolved.is_file():
+                    raise ValueError(f"broker {broker.name}: {attr} not found: {resolved}")
+                setattr(broker, attr, str(resolved))
     _config, _paths = config, paths
     return config
 

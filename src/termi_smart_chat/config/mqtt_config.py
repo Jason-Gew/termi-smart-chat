@@ -1,4 +1,5 @@
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
@@ -18,7 +19,11 @@ class BrokerConfig(BaseModel):
     transport: Transport = Transport.TCP
     ws_path: str = "/mqtt"
     tls: bool = True
+    tls_min_version: Literal["1.2", "1.3"] = "1.2"
     ca_certs: str | None = None
+    client_cert: str | None = None
+    client_key: str | None = None
+    client_key_password: SecretStr | None = None
     username: str | None = None
     password: SecretStr | None = None
     client_id: str | None = None
@@ -35,6 +40,10 @@ class BrokerConfig(BaseModel):
             raise ValueError(f"broker {self.name}: qos must be 1 or 2")
         if (self.username is None) != (self.password is None):
             raise ValueError(f"broker {self.name}: username and password must both be set or both be null")
+        if bool(self.client_cert) != bool(self.client_key):
+            raise ValueError(f"broker {self.name}: client_cert and client_key must both be set or both be null")
+        if self.client_key_password is not None and not self.client_key:
+            raise ValueError(f"broker {self.name}: client_key_password requires client_key")
         if "/" in self.topic_prefix.strip("/") or any(c in self.topic_prefix for c in "+#"):
             raise ValueError(f"broker {self.name}: topic_prefix must be a single topic level")
         return self

@@ -90,9 +90,10 @@ def _collect_raw_slots(raw_config: Mapping[str, Any] | None) -> set[str]:
     slots: set[str] = set()
     for broker in raw_config.get("brokers") or ():
         if isinstance(broker, Mapping):
-            slot = parse_keystore_ref(broker.get("password"))
-            if slot:
-                slots.add(slot)
+            for field_name in ("password", "client_key_password"):
+                slot = parse_keystore_ref(broker.get(field_name))
+                if slot:
+                    slots.add(slot)
     ai_section = raw_config.get("ai")
     if isinstance(ai_section, Mapping):
         for bot in ai_section.get("bots") or ():
@@ -195,8 +196,10 @@ def count_plaintext_secrets(raw_config: Mapping[str, Any] | None) -> int:
         return 0
     count = 0
     for broker in raw_config.get("brokers") or ():
-        if isinstance(broker, Mapping) and _is_plaintext_secret(broker.get("password")):
-            count += 1
+        if isinstance(broker, Mapping):
+            for field_name in ("password", "client_key_password"):
+                if _is_plaintext_secret(broker.get(field_name)):
+                    count += 1
     ai_section = raw_config.get("ai")
     if isinstance(ai_section, Mapping):
         for bot in ai_section.get("bots") or ():
@@ -232,19 +235,18 @@ def extract_secrets_for_keystore(
     for broker in sanitized.get("brokers") or ():
         if not isinstance(broker, dict):
             continue
-        pwd = broker.get("password")
-        existing_slot = parse_keystore_ref(pwd)
-        if existing_slot:
-            used_slots.add(existing_slot)
-            continue
-        if _is_plaintext_secret(pwd):
-            name = str(broker.get("name") or "broker")
-            slot = _allocate_slot(
-                "broker", name, "password",
-                used=used_slots, existing_ref=existing_broker_refs.get(name.strip()),
-            )
-            to_store[slot] = str(pwd)
-            broker["password"] = make_keystore_ref(slot)
+        name = str(broker.get("name") or "broker")
+        for field_name in ("password", "client_key_password"):
+            pwd = broker.get(field_name)
+            existing_slot = parse_keystore_ref(pwd)
+            if existing_slot:
+                used_slots.add(existing_slot)
+                continue
+            if _is_plaintext_secret(pwd):
+                ref_hint = existing_broker_refs.get(name.strip()) if field_name == "password" else None
+                slot = _allocate_slot("broker", name, field_name, used=used_slots, existing_ref=ref_hint)
+                to_store[slot] = str(pwd)
+                broker[field_name] = make_keystore_ref(slot)
 
     ai_section = sanitized.get("ai")
     if isinstance(ai_section, dict):
@@ -319,10 +321,11 @@ def collect_config_secrets(config: AppConfig) -> tuple[str, ...]:
     if tavily_key and not is_keystore_ref(tavily_key):
         values.append(tavily_key)
     for broker in config.brokers:
-        if broker.password is not None:
-            raw = broker.password.get_secret_value()
-            if raw and not is_keystore_ref(raw):
-                values.append(raw)
+        for secret_val in (broker.password, broker.client_key_password):
+            if secret_val is not None:
+                raw = secret_val.get_secret_value()
+                if raw and not is_keystore_ref(raw):
+                    values.append(raw)
     turn_cfg = config.file_transfer.turn
     if turn_cfg is not None and turn_cfg.password is not None:
         raw = turn_cfg.password.get_secret_value()
@@ -338,18 +341,21 @@ def resolve_config_secrets(config: AppConfig, keystore: KeyStore) -> tuple[AppCo
 
     resolved_brokers = []
     for broker in config.brokers:
-        if broker.password is not None:
-            slot = parse_keystore_ref(broker.password.get_secret_value())
-            if slot is not None:
-                has_any_ref = True
-                secret = keystore.get_secret(slot)
-                if secret is None:
-                    missing.append(make_keystore_ref(slot))
-                    resolved_brokers.append(broker.model_copy())
-                else:
-                    resolved_brokers.append(broker.model_copy(update={"password": SecretStr(secret)}))
+        updates: dict[str, SecretStr] = {}
+        for field_name in ("password", "client_key_password"):
+            secret_field = getattr(broker, field_name)
+            if secret_field is None:
                 continue
-        resolved_brokers.append(broker.model_copy())
+            slot = parse_keystore_ref(secret_field.get_secret_value())
+            if slot is None:
+                continue
+            has_any_ref = True
+            secret = keystore.get_secret(slot)
+            if secret is None:
+                missing.append(make_keystore_ref(slot))
+            else:
+                updates[field_name] = SecretStr(secret)
+        resolved_brokers.append(broker.model_copy(update=updates) if updates else broker.model_copy())
 
     resolved_bots = []
     for bot in config.ai.bots:
